@@ -1,0 +1,331 @@
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"xtream-rebuild/internal/auth"
+	"xtream-rebuild/internal/platform/config"
+)
+
+type ctxKey string
+
+const authKey ctxKey = "auth"
+
+type AuthInfo struct {
+	SessionID   int64
+	StaffID     int64
+	Username    string
+	RoleID      int64
+	RoleName    string
+	Permissions []string
+	CSRF        string
+	ViaCookie   bool
+}
+
+type Server struct {
+	db  *sql.DB
+	cfg config.Config
+	mux *http.ServeMux
+	pw  *pwCache
+}
+
+func New(conn *sql.DB, cfg config.Config) *Server {
+	s := &Server{
+		db:  conn,
+		cfg: cfg,
+		mux: http.NewServeMux(),
+		pw:  newPWCache(30 * time.Second),
+	}
+	s.routes()
+	return s
+}
+
+func (s *Server) Handler() http.Handler {
+	return s.logging(s.recoverer(s.securityHeaders(s.mux)))
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	s.mux.HandleFunc("GET /readyz", s.handleReady)
+
+	// Legacy-compatible client surface.
+	s.mux.HandleFunc("GET /player_api.php", s.handlePlayerAPI)
+	s.mux.HandleFunc("POST /player_api.php", s.handlePlayerAPI)
+	s.mux.HandleFunc("GET /get.php", s.handleGetPlaylist)
+	s.mux.HandleFunc("GET /live/{username}/{password}/{file}", s.handleLivePlaylist)
+	s.mux.HandleFunc("GET /live/{username}/{password}/{streamID}/{segment}", s.handleLiveSegment)
+
+	// Admin API: auth.
+	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	s.mux.Handle("POST /api/v1/auth/logout", s.requireAuth(http.HandlerFunc(s.handleLogout)))
+	s.mux.Handle("GET /api/v1/auth/me", s.requireAuth(http.HandlerFunc(s.handleMe)))
+
+	// Admin API: dashboard/sessions.
+	s.mux.Handle("GET /api/v1/dashboard", s.protect(s.handleDashboard, "dashboard.read"))
+	s.mux.Handle("GET /api/v1/sessions", s.protect(s.handleListSessions, "dashboard.read"))
+
+	// Admin API: servers.
+	s.mux.Handle("GET /api/v1/servers", s.protect(s.handleListServers, "servers.read"))
+	s.mux.Handle("POST /api/v1/servers", s.protect(s.handleCreateServer, "servers.write"))
+	s.mux.Handle("PUT /api/v1/servers/{id}", s.protect(s.handleUpdateServer, "servers.write"))
+	s.mux.Handle("DELETE /api/v1/servers/{id}", s.protect(s.handleDeleteServer, "servers.write"))
+
+	// Admin API: categories.
+	s.mux.Handle("GET /api/v1/categories", s.protect(s.handleListCategories, "catalog.read"))
+	s.mux.Handle("POST /api/v1/categories", s.protect(s.handleCreateCategory, "catalog.write"))
+	s.mux.Handle("PUT /api/v1/categories/{id}", s.protect(s.handleUpdateCategory, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/categories/{id}", s.protect(s.handleDeleteCategory, "catalog.write"))
+
+	// Admin API: streams.
+	s.mux.Handle("GET /api/v1/streams", s.protect(s.handleListStreams, "catalog.read"))
+	s.mux.Handle("POST /api/v1/streams", s.protect(s.handleCreateStream, "catalog.write"))
+	s.mux.Handle("GET /api/v1/streams/{id}", s.protect(s.handleGetStream, "catalog.read"))
+	s.mux.Handle("PUT /api/v1/streams/{id}", s.protect(s.handleUpdateStream, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/streams/{id}", s.protect(s.handleDeleteStream, "catalog.write"))
+	s.mux.Handle("POST /api/v1/streams/{id}/start", s.protect(s.handleStartStream, "catalog.write"))
+	s.mux.Handle("POST /api/v1/streams/{id}/stop", s.protect(s.handleStopStream, "catalog.write"))
+
+	// Admin API: bouquets.
+	s.mux.Handle("GET /api/v1/bouquets", s.protect(s.handleListBouquets, "catalog.read"))
+	s.mux.Handle("POST /api/v1/bouquets", s.protect(s.handleCreateBouquet, "catalog.write"))
+	s.mux.Handle("PUT /api/v1/bouquets/{id}", s.protect(s.handleUpdateBouquet, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/bouquets/{id}", s.protect(s.handleDeleteBouquet, "catalog.write"))
+	s.mux.Handle("POST /api/v1/bouquets/{id}/items", s.protect(s.handleAddBouquetItem, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/bouquets/{id}/items/{streamID}", s.protect(s.handleRemoveBouquetItem, "catalog.write"))
+
+	// Admin API: packages.
+	s.mux.Handle("GET /api/v1/packages", s.protect(s.handleListPackages, "catalog.read"))
+	s.mux.Handle("POST /api/v1/packages", s.protect(s.handleCreatePackage, "catalog.write"))
+	s.mux.Handle("PUT /api/v1/packages/{id}", s.protect(s.handleUpdatePackage, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/packages/{id}", s.protect(s.handleDeletePackage, "catalog.write"))
+	s.mux.Handle("POST /api/v1/packages/{id}/bouquets", s.protect(s.handleAddPackageBouquet, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/packages/{id}/bouquets/{bouquetID}", s.protect(s.handleRemovePackageBouquet, "catalog.write"))
+
+	// Admin API: subscribers.
+	s.mux.Handle("GET /api/v1/subscribers", s.protect(s.handleListSubscribers, "subscribers.read"))
+	s.mux.Handle("POST /api/v1/subscribers", s.protect(s.handleCreateSubscriber, "subscribers.write"))
+	s.mux.Handle("PUT /api/v1/subscribers/{id}", s.protect(s.handleUpdateSubscriber, "subscribers.write"))
+	s.mux.Handle("DELETE /api/v1/subscribers/{id}", s.protect(s.handleDeleteSubscriber, "subscribers.write"))
+
+	// Admin API: settings.
+	s.mux.Handle("GET /api/v1/settings", s.protect(s.handleGetSettings, "settings.read"))
+	s.mux.Handle("PUT /api/v1/settings/{key}", s.protect(s.handlePutSetting, "settings.write"))
+
+	// Internal streamd control plane.
+	s.mux.Handle("GET /internal/streamd/desired", s.requireInternal(http.HandlerFunc(s.handleDesiredStreams)))
+	s.mux.Handle("POST /internal/streamd/heartbeat", s.requireInternal(http.HandlerFunc(s.handleHeartbeat)))
+}
+
+// RunMaintenance periodically archives stale viewing sessions until ctx is done.
+func (s *Server) RunMaintenance(ctx context.Context) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			jobCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			s.archiveStaleSessions(jobCtx)
+			cancel()
+		}
+	}
+}
+
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.db.PingContext(ctx); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "db_unavailable", "database is not reachable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+func (s *Server) protect(next http.HandlerFunc, perm string) http.Handler {
+	return s.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if perm != "" {
+			info := currentAuth(r)
+			if info == nil || !hasPermission(info.Permissions, perm) {
+				writeError(w, http.StatusForbidden, "forbidden", "missing permission: "+perm)
+				return
+			}
+		}
+		next(w, r)
+	}))
+}
+
+func (s *Server) requireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := ""
+		viaCookie := false
+
+		if h := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(h), "bearer ") {
+			token = strings.TrimSpace(h[7:])
+		}
+		if token == "" {
+			if c, err := r.Cookie("xtream_session"); err == nil {
+				token = c.Value
+				viaCookie = true
+			}
+		}
+		if token == "" {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+			return
+		}
+
+		var info AuthInfo
+		var permsRaw []byte
+		err := s.db.QueryRowContext(r.Context(), `
+SELECT se.id, se.staff_id, se.csrf_token, st.username, st.role_id, ro.name, ro.permissions
+FROM admin_sessions se
+JOIN staff_accounts st ON st.id = se.staff_id
+JOIN roles ro ON ro.id = st.role_id
+WHERE se.token_hash = ? AND se.expires_at > UTC_TIMESTAMP(6) AND st.status = 'active'`,
+			auth.HashToken(token),
+		).Scan(&info.SessionID, &info.StaffID, &info.CSRF, &info.Username, &info.RoleID, &info.RoleName, &permsRaw)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired session")
+			return
+		}
+		if err != nil {
+			log.Printf("auth query error: %v", err)
+			writeError(w, http.StatusInternalServerError, "server_error", "could not verify session")
+			return
+		}
+		if err := json.Unmarshal(permsRaw, &info.Permissions); err != nil {
+			info.Permissions = []string{}
+		}
+		info.ViaCookie = viaCookie
+
+		if viaCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			header := r.Header.Get("X-CSRF-Token")
+			if subtle.ConstantTimeCompare([]byte(header), []byte(info.CSRF)) != 1 {
+				writeError(w, http.StatusForbidden, "csrf_error", "invalid CSRF token")
+				return
+			}
+		}
+
+		ctx := context.WithValue(r.Context(), authKey, &info)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (s *Server) requireInternal(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := r.Header.Get("X-Internal-Token")
+		if subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.InternalToken)) != 1 {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid internal token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func currentAuth(r *http.Request) *AuthInfo {
+	info, _ := r.Context().Value(authKey).(*AuthInfo)
+	return info
+}
+
+func hasPermission(perms []string, required string) bool {
+	for _, p := range perms {
+		if p == "*" || p == required {
+			return true
+		}
+	}
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeData(w http.ResponseWriter, status int, data any) {
+	writeJSON(w, status, map[string]any{"data": data})
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{
+		"error": map[string]string{"code": code, "message": message},
+	})
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return errors.New("request body is empty")
+		}
+		return err
+	}
+	return nil
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	bytes  int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(p)
+	w.bytes += n
+	return n, err
+}
+
+func (s *Server) logging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w}
+		next.ServeHTTP(sw, r)
+		if sw.status == 0 {
+			sw.status = http.StatusOK
+		}
+		log.Printf("%s %s -> %d (%d bytes, %s)", r.Method, r.URL.Path, sw.status, sw.bytes, time.Since(start).Round(time.Millisecond))
+	})
+}
+
+func (s *Server) recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("panic handling %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
+				writeError(w, http.StatusInternalServerError, "server_error", "internal server error")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}

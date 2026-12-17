@@ -1,0 +1,50 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"log"
+
+	"xtream-rebuild/internal/auth"
+	"xtream-rebuild/internal/platform/config"
+)
+
+// Bootstrap ensures the default role, admin account and main server row exist.
+func Bootstrap(ctx context.Context, conn *sql.DB, cfg config.Config) error {
+	if _, err := conn.ExecContext(ctx, `INSERT IGNORE INTO roles (name, permissions) VALUES ('Admin', '["*"]')`); err != nil {
+		return err
+	}
+
+	var roleID int64
+	if err := conn.QueryRowContext(ctx, `SELECT id FROM roles WHERE name = 'Admin'`).Scan(&roleID); err != nil {
+		return err
+	}
+
+	var staffCount int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM staff_accounts`).Scan(&staffCount); err != nil {
+		return err
+	}
+	if staffCount == 0 {
+		hash, err := auth.HashPassword(cfg.BootstrapAdminPassword)
+		if err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, `
+INSERT INTO staff_accounts (username, password_hash, role_id, status) VALUES (?, ?, ?, 'active')`,
+			cfg.BootstrapAdminUser, hash, roleID); err != nil {
+			return err
+		}
+		log.Printf("bootstrap: created staff account %q (change the default password in production)", cfg.BootstrapAdminUser)
+	}
+
+	host := cfg.PublicHost
+	if host == "" {
+		host = "localhost"
+	}
+	if _, err := conn.ExecContext(ctx, `
+INSERT IGNORE INTO servers (id, name, host, http_port, https_port, rtmp_port, is_main, status)
+VALUES (1, 'Main Server', ?, 8080, 8443, 8880, 1, 'offline')`, host); err != nil {
+		return err
+	}
+	return nil
+}

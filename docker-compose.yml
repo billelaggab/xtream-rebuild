@@ -1,0 +1,100 @@
+name: xtream-rebuild
+
+services:
+  db:
+    image: mariadb:11.4
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MARIADB_DATABASE: xtream
+      MARIADB_USER: xtream
+      MARIADB_PASSWORD: ${DB_PASSWORD:-change-me-db-password}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-change-me-root-password}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p$$MARIADB_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      API_ADDR: ":8080"
+      DB_DSN: "xtream:${DB_PASSWORD:-change-me-db-password}@tcp(db:3306)/xtream?parseTime=true&multiStatements=true&charset=utf8mb4"
+      MIGRATIONS_DIR: "/app/migrations"
+      HLS_DIR: "/var/lib/xtream/hls"
+      PUBLIC_HOST: "${PUBLIC_HOST:-localhost}"
+      PUBLIC_HTTP_PORT: "${PUBLIC_HTTP_PORT:-8080}"
+      INTERNAL_TOKEN: "${INTERNAL_TOKEN:-dev-internal-token}"
+      BOOTSTRAP_ADMIN_USER: "${BOOTSTRAP_ADMIN_USER:-admin}"
+      BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-change-me-admin-password}"
+    volumes:
+      - hls_data:/var/lib/xtream/hls
+    expose:
+      - "8080"
+
+  streamd:
+    build:
+      context: .
+      dockerfile: Dockerfile.streamd
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_URL: "http://api:8080"
+      INTERNAL_TOKEN: "${INTERNAL_TOKEN:-dev-internal-token}"
+      HLS_DIR: "/var/lib/xtream/hls"
+      FFMPEG_BIN: "ffmpeg"
+      POLL_INTERVAL: "2s"
+      HEARTBEAT_INTERVAL: "10s"
+    volumes:
+      - hls_data:/var/lib/xtream/hls
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: "production"
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+    expose:
+      - "3000"
+
+  edge:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+      - web
+    ports:
+      - "${EDGE_HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./nginx/edge.conf:/etc/nginx/nginx.conf:ro
+
+volumes:
+  db_data:
+  hls_data:

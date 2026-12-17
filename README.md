@@ -2,7 +2,7 @@
 
 إعادة بناء حديثة (Clean-room) لمنظومة **Xtream UI / Xtream Codes Reborn** مع الحفاظ على توافق كامل مع العملاء القدامى.
 
-> **الحالة:** المرحلة 0 — المواصفات والمعمارية. لا يوجد كود تشغيل بعد.
+> **الحالة:** المرحلة 1 — **MVP عمودي يعمل من طرف إلى طرف**: لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. التوافق مع `player_api.php` و`get.php` وتشغيل بث Live عبر HLS مُختبر محلياً. المراحل التالية (VOD/Series/EPG، MAG/Stalker، Enigma2، الترحيل من القديم) في [`docs/06-roadmap.md`](docs/06-roadmap.md).
 
 ---
 
@@ -42,32 +42,105 @@
 
 ---
 
-## الهيكل المستقبلي للمستودع
+## التشغيل السريع (Docker Compose)
+
+المتطلبات: Docker Engine + Docker Compose v2 فقط.
+
+```bash
+cp .env.example .env
+# عدّل الأسرار في .env قبل أي نشر حقيقي
+docker compose up -d --build
+```
+
+ثم:
+
+| الخدمة | العنوان |
+|---|---|
+| لوحة الإدارة | `http://localhost:8080/` (يحوّل إلى `/login`) |
+| تسجيل الدخول الافتراضي | `admin` / قيمة `BOOTSTRAP_ADMIN_PASSWORD` في `.env` |
+| `player_api.php` | `http://localhost:8080/player_api.php?username=...&password=...` |
+| `get.php` (M3U) | `http://localhost:8080/get.php?username=...&password=...&type=m3u_plus&output=m3u8` |
+| بث HLS | `http://localhost:8080/live/<user>/<pass>/<stream_id>.m3u8` |
+| فحص الصحة | `http://localhost:8080/healthz` و`/readyz` |
+
+### خطوات أول اختبار بث
+
+1. من اللوحة: **التصنيفات** ← أنشئ تصنيفاً (مثلاً News / live).
+2. **الباقات (Bouquets)** ← أنشئ باقة وأضف إليها القناة.
+3. **الحزم** ← أنشئ حزمة (عدد اتصالات + المدة) واربط الباقة بها.
+4. **القنوات والبث** ← أضف قناة Live برابط مصدر (مثل `http://example.com/live.m3u8` أو ملف محلي داخل حاوية `streamd`) ثم اضغط **تشغيل**؛ سيستلم `streamd` الأمر عبر `/internal/streamd/desired` ويشغّل FFmpeg ويبث مقاطع HLS إلى مسار مشترك.
+5. **المشتركون** ← أنشئ مشتركاً واربطه بالحزمة (تُولَّد كلمة مرور إن لم تُدخل واحدة).
+6. شغّل الرابط في VLC أو أي عميل Xtream، وراقب **الجلسات النشطة** و**لوحة القيادة**.
+
+> ملاحظة: `streamd` يدير مصادر الشبكة (HTTP/HLS/RTMP) أو مسارات ملفات محلية داخل حاويته. أي مسار ملف محلي يجب أن يكون متاحاً داخل حاوية `streamd`.
+
+### الأسرار والإعدادات
+
+كل شيء يُضبط عبر متغيرات البيئة في `.env` (انظر `.env.example`): كلمة مرور قاعدة البيانات، كلمة مرور المشرف الأولية، `INTERNAL_TOKEN` (بين `api` و`streamd`)، و`PUBLIC_HOST`/`PUBLIC_HTTP_PORT` (العنوان المُعلن لعملاء IPTV). القيم الافتراضية في `docker-compose.yml` **للتطوير فقط**.
+
+### التطوير المحلي بدون Docker
+
+```bash
+# API (يتطلب MariaDB 11.x)
+go run ./cmd/api
+# streamd (يتطلب ffmpeg في PATH)
+go run ./cmd/streamd
+# الواجهة
+cd web && npm install && npm run dev
+```
+
+المتغيرات المهمة: `API_ADDR`, `DB_DSN`, `MIGRATIONS_DIR`, `HLS_DIR`, `PUBLIC_HOST`, `PUBLIC_HTTP_PORT`, `INTERNAL_TOKEN`, `BOOTSTRAP_ADMIN_USER`, `BOOTSTRAP_ADMIN_PASSWORD` للـ API؛ و`API_URL`, `INTERNAL_TOKEN`, `HLS_DIR`, `FFMPEG_BIN`, `POLL_INTERVAL`, `HEARTBEAT_INTERVAL` لـ streamd.
+
+### الاختبارات
+
+```bash
+go test ./cmd/... ./internal/...        # وحدات Go
+go vet ./cmd/... ./internal/...         # تحليل ساكن
+# اختبار E2E كامل ضد MariaDB حقيقية (يُعيد تهيئة الجداول في قاعدة الاختبار):
+XTREAM_E2E_DSN="xtream:pass@tcp(127.0.0.1:3306)/xtream_test?parseTime=true&multiStatements=true&charset=utf8mb4" \
+  go test ./internal/api -run TestEndToEndPhase1 -v
+cd web && npm run build                 # بناء الواجهة
+```
+
+ما يغطيه اختبار E2E: تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، وإبطال الجلسة عند الخروج.
+
+---
+
+## الهيكل الحالي للمستودع
 
 ```text
 xtream-rebuild/
 ├── cmd/
-│   ├── api/          # خادم HTTP: API الإدارة + واجهات التوافق + Auth hooks
-│   ├── streamd/      # Agent يعمل على كل سيرفر بث ويدير FFmpeg محلياً
-│   └── migrate/      # أداة ترحيل من Xtream القديم
+│   ├── api/              # خادم HTTP: REST إداري + واجهات Xtream القديمة + /internal/streamd
+│   └── streamd/          # Agent البث: polling للأهداف + heartbeat + إدارة عمليات FFmpeg/HLS
 ├── internal/
-│   ├── auth/
-│   ├── accounts/
-│   ├── catalog/
-│   ├── streaming/
-│   ├── devices/
-│   ├── billing/
-│   ├── settings/
-│   └── platform/
-├── web/              # Next.js: لوحة الإدارة + منطقة العميل/الريسلر
-├── migrations/       # ترحيلات MariaDB
-├── deploy/
-│   ├── compose/      # Docker Compose للتطوير/الإنتاج
-│   └── nginx/        # قوالب edge و rtmp
-├── docs/
-└── tests/
+│   ├── api/              # المسارات، الوسائط (auth/CSRF/logging)، المعالجات
+│   ├── auth/             # Argon2id، جلسات، رموز
+│   ├── domain/           # نماذج المجال
+│   └── platform/         # config، db + migrations runner
+├── web/                  # Next.js 16 + React 19 + Tailwind v4 (واجهة إدارة عربية RTL)
+├── migrations/           # 0001_init.sql (MariaDB 11.4)
+├── nginx/edge.conf       # نقطة الدخول: /api، /live، player_api.php، get.php، وواجهة الويب
+├── docs/                 # وثائق المرحلة 0 والمعمارية
+├── Dockerfile.api
+├── Dockerfile.streamd
+├── docker-compose.yml
+├── Makefile
+└── .env.example
 ```
 
-## الخطوة التالية
+### ما هو منجز في المرحلة 1
 
-المرحلة 1 — **MVP عمودي**: Docker Compose + قاعدة بيانات + دخول إدارة + إدارة أساسية (قنوات/باقات/مستخدم) + `player_api.php` و`get.php` متوافقان + بث قناة Live واحدة عبر FFmpeg/nginx. التفاصيل في [`docs/06-roadmap.md`](docs/06-roadmap.md).
+- **API إداري** (`/api/v1/...`): دخول/خروج/`me`، لوحة قيادة، تصنيفات، قنوات (CRUD + تشغيل/إيقاف)، باقات (Bouquets)، حزم، مشتركون، سيرفرات، جلسات نشطة، سجلات تدقيق، إعدادات.
+- **أمان**: Argon2id لكلمات مرور المشرفين والمشتركين، جلسات مشرفين مخزّنة كتجزئات SHA-256 مع كوكي `HttpOnly` + `SameSite=Lax`، إلزام `X-CSRF-Token` للطلبات غير GET عند المصادقة بالكوكي، وصلاحيات أدوار.
+- **توافق Xtream**: `player_api.php` (بيانات الحساب، تصنيفات/قنوات Live، VOD/Series/EPG كأشكال فارغة مؤقتاً)، `get.php` (M3U/M3U Plus)، تسليم `/live/<user>/<pass>/<id>.m3u8|.ts` مع مصادقة المشترك، تحديد الاتصالات، وتحويل `.ts` إلى `.m3u8`.
+- **البث**: `streamd` يستعلم API، يشغّل FFmpeg (نسخ بدون إعادة ترميز لمصادر Live، إعادة معدل للملفات المحلية)، يعيد التشغيل بتراجع أسي عند الفشل، يوقف العمليات بأمان، ويرسل نبضات مع حالة كل عملية.
+- **الواجهة**: تسجيل دخول عربي RTL + لوحة قيادة + صفحات القنوات، التصنيفات، الباقات، الحزم، المشتركين، السيرفرات، الجلسات النشطة.
+
+### غير مشمول بعد (مراحل لاحقة)
+
+- محتوى VOD/Series/EPG حقيقي، نقاط Xtream كاملة لبقية الإجراءات.
+- بروتوكول MAG/Stalker (`portal.php`) وEnigma2 (`enigma2.php`).
+- RTMP ingest عبر nginx-rtmp، موازنة أحمال متعددة السيرفرات، EPG/XMLTV، الترحيل من قاعدة `xtream_iptvpro` القديمة، الفواتير، منطقة الريسلر.
+
+التفاصيل الكاملة في [`docs/06-roadmap.md`](docs/06-roadmap.md).

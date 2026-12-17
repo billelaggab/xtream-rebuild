@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1.7
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd/streamd ./cmd/streamd
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/streamd ./cmd/streamd
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates tzdata ffmpeg \
+    && addgroup -S app && adduser -S -G app -u 10001 app \
+    && mkdir -p /var/lib/xtream/hls && chown -R app:app /var/lib/xtream
+COPY --from=build /out/streamd /usr/local/bin/streamd
+USER app
+ENV HLS_DIR=/var/lib/xtream/hls \
+    FFMPEG_BIN=ffmpeg \
+    API_URL=http://api:8080
+ENTRYPOINT ["/usr/local/bin/streamd"]
