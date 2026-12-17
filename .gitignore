@@ -1,0 +1,36 @@
+# Node / Next.js
+node_modules/
+.next/
+out/
+web/.env*.local
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Go
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.out
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Data / runtime
+data/
+tmp/
+logs/
+*.log
+*.sqlite
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
