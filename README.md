@@ -63,6 +63,8 @@ docker compose up -d --build
 | بث HLS | `http://localhost:8080/live/<user>/<pass>/<stream_id>.m3u8` |
 | فحص الصحة | `http://localhost:8080/healthz` و`/readyz` |
 
+> إذا كان المنفذ `8080` مستخدماً على الخادم، غيّر `EDGE_HTTP_PORT` و`PUBLIC_HTTP_PORT` معاً في `.env` (مثلاً `8090`) وأعد `docker compose up -d`. يجب أن يبقى `PUBLIC_HOST` هو عنوان الخادم الذي سيستخدمه العملاء.
+
 ### خطوات أول اختبار بث
 
 1. من اللوحة: **التصنيفات** ← أنشئ تصنيفاً (مثلاً News / live).

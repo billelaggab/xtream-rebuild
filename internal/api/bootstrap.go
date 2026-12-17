@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"strconv"
 
 	"xtream-rebuild/internal/auth"
 	"xtream-rebuild/internal/platform/config"
@@ -41,9 +42,13 @@ INSERT INTO staff_accounts (username, password_hash, role_id, status) VALUES (?,
 	if host == "" {
 		host = "localhost"
 	}
+	httpPort := 8080
+	if p, err := strconv.Atoi(cfg.PublicHTTPPort); err == nil && p > 0 && p <= 65535 {
+		httpPort = p
+	}
 	if _, err := conn.ExecContext(ctx, `
 INSERT IGNORE INTO servers (id, name, host, http_port, https_port, rtmp_port, is_main, status)
-VALUES (1, 'Main Server', ?, 8080, 8443, 8880, 1, 'offline')`, host); err != nil {
+VALUES (1, 'Main Server', ?, ?, 8443, 8880, 1, 'offline')`, host, httpPort); err != nil {
 		return err
 	}
 	return nil
