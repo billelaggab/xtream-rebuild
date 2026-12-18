@@ -7,20 +7,20 @@ import { api, ApiError, setCsrfToken } from "@/lib/api";
 import type { MeResponse } from "@/lib/types";
 
 const nav = [
-  { href: "/", label: "لوحة القيادة", icon: "▦" },
-  { href: "/streams", label: "القنوات والبث", icon: "▶" },
-  { href: "/vod", label: "الأفلام (VOD)", icon: "▣" },
-  { href: "/series", label: "المسلسلات", icon: "▥" },
-  { href: "/epg", label: "دليل البرامج (EPG)", icon: "▩" },
-  { href: "/categories", label: "التصنيفات", icon: "▤" },
-  { href: "/bouquets", label: "الباقات (Bouquets)", icon: "◈" },
-  { href: "/packages", label: "الحزم", icon: "◫" },
-  { href: "/subscribers", label: "المشتركون", icon: "☺" },
-  { href: "/resellers", label: "الريسلرون", icon: "♜" },
-  { href: "/tickets", label: "تذاكر الدعم", icon: "✉" },
-  { href: "/roles", label: "الأدوار والصلاحيات", icon: "⚿" },
-  { href: "/servers", label: "السيرفرات", icon: "⚙" },
-  { href: "/sessions", label: "الجلسات النشطة", icon: "◎" },
+  { href: "/", label: "لوحة القيادة", icon: "▦", perm: "dashboard.read" },
+  { href: "/streams", label: "القنوات والبث", icon: "▶", perm: "catalog.read" },
+  { href: "/vod", label: "الأفلام (VOD)", icon: "▣", perm: "catalog.read" },
+  { href: "/series", label: "المسلسلات", icon: "▥", perm: "catalog.read" },
+  { href: "/epg", label: "دليل البرامج (EPG)", icon: "▩", perm: "epg.read" },
+  { href: "/categories", label: "التصنيفات", icon: "▤", perm: "catalog.read" },
+  { href: "/bouquets", label: "الباقات (Bouquets)", icon: "◈", perm: "catalog.read" },
+  { href: "/packages", label: "الحزم", icon: "◫", perm: "catalog.read" },
+  { href: "/subscribers", label: "المشتركون", icon: "☺", perm: "subscribers.read" },
+  { href: "/resellers", label: "الريسلرون", icon: "♜", perm: "resellers.read" },
+  { href: "/tickets", label: "تذاكر الدعم", icon: "✉", perm: "tickets.read" },
+  { href: "/roles", label: "الأدوار والصلاحيات", icon: "⚿", perm: "roles.read" },
+  { href: "/servers", label: "السيرفرات", icon: "⚙", perm: "servers.read" },
+  { href: "/sessions", label: "الجلسات النشطة", icon: "◎", perm: "dashboard.read" },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -28,6 +28,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const [username, setUsername] = useState<string>("");
   const [roleName, setRoleName] = useState<string>("");
+  const [permissions, setPermissions] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -38,6 +39,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         setCsrfToken(res.csrf_token);
         setUsername(res.user.username);
         setRoleName(res.user.role_name);
+        setPermissions(res.user.permissions ?? []);
         setReady(true);
       })
       .catch((err) => {
@@ -85,7 +87,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {nav.map((item) => {
+          {nav
+            .filter((item) => permissions.includes("*") || permissions.includes(item.perm))
+            .map((item) => {
             const active = pathname === item.href;
             return (
               <Link

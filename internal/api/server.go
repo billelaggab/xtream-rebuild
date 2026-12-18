@@ -148,13 +148,13 @@ func (s *Server) routes() {
 	s.mux.Handle("DELETE /api/v1/bouquets/{id}/series/{seriesID}", s.protect(s.handleRemoveBouquetSeries, "catalog.write"))
 
 	// Admin API: EPG sources, channels and programmes.
-	s.mux.Handle("GET /api/v1/epg/sources", s.protect(s.handleListEPGSources, "catalog.read"))
-	s.mux.Handle("POST /api/v1/epg/sources", s.protect(s.handleCreateEPGSource, "catalog.write"))
-	s.mux.Handle("PUT /api/v1/epg/sources/{id}", s.protect(s.handleUpdateEPGSource, "catalog.write"))
-	s.mux.Handle("DELETE /api/v1/epg/sources/{id}", s.protect(s.handleDeleteEPGSource, "catalog.write"))
-	s.mux.Handle("POST /api/v1/epg/sources/{id}/import", s.protect(s.handleImportEPGSource, "catalog.write"))
-	s.mux.Handle("GET /api/v1/epg/channels", s.protect(s.handleListEPGChannels, "catalog.read"))
-	s.mux.Handle("GET /api/v1/epg/programmes", s.protect(s.handleListEPGProgrammes, "catalog.read"))
+	s.mux.Handle("GET /api/v1/epg/sources", s.protect(s.handleListEPGSources, "epg.read"))
+	s.mux.Handle("POST /api/v1/epg/sources", s.protect(s.handleCreateEPGSource, "epg.write"))
+	s.mux.Handle("PUT /api/v1/epg/sources/{id}", s.protect(s.handleUpdateEPGSource, "epg.write"))
+	s.mux.Handle("DELETE /api/v1/epg/sources/{id}", s.protect(s.handleDeleteEPGSource, "epg.write"))
+	s.mux.Handle("POST /api/v1/epg/sources/{id}/import", s.protect(s.handleImportEPGSource, "epg.write"))
+	s.mux.Handle("GET /api/v1/epg/channels", s.protect(s.handleListEPGChannels, "epg.read"))
+	s.mux.Handle("GET /api/v1/epg/programmes", s.protect(s.handleListEPGProgrammes, "epg.read"))
 
 	// Admin API: roles.
 	s.mux.Handle("GET /api/v1/roles", s.protect(s.handleListRoles, "roles.read"))
