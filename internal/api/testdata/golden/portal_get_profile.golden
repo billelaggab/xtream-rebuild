@@ -1,0 +1,24 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "js": {
+    "api_version": "1.0",
+    "blocked": "0",
+    "downloadable": 1,
+    "end_date": "<dynamic>",
+    "fname": "viewer1",
+    "id": "1",
+    "image_version": "218",
+    "locale": "en_GB.UTF-8",
+    "ls": "",
+    "mac": "00:1A:79:12:34:56",
+    "model": "MAG254",
+    "name": "viewer1",
+    "status": 1,
+    "stb_type": "MAG254",
+    "store_auth_data_on_stb": 1,
+    "ver": "Img_250_20200101"
+  }
+}

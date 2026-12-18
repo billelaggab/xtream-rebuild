@@ -1,0 +1,22 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "js": {
+    "data": [
+      {
+        "category_id": "3",
+        "cover": "http://example.com/series.jpg",
+        "description": "A drama series",
+        "id": "1",
+        "name": "Night Show",
+        "plot": "A drama series",
+        "screenshot": "http://example.com/series.jpg",
+        "series_id": "1",
+        "title": "Night Show"
+      }
+    ],
+    "total_items": 1
+  }
+}

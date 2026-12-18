@@ -1,0 +1,20 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "epg_listings": [
+    {
+      "channel_id": "news.hd",
+      "description": "RGFpbHkgYnVsbGV0aW4=",
+      "end": "<dynamic>",
+      "epg_id": "1",
+      "id": "1",
+      "lang": "en",
+      "start": "<dynamic>",
+      "start_timestamp": "<dynamic>",
+      "stop_timestamp": "<dynamic>",
+      "title": "RXZlbmluZyBOZXdz"
+    }
+  ]
+}

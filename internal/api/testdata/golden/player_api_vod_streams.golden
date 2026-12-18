@@ -1,0 +1,20 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+[
+  {
+    "added": "<dynamic>",
+    "category_id": "2",
+    "container_extension": "mp4",
+    "custom_sid": "",
+    "direct_source": "",
+    "name": "Big Movie",
+    "num": 1,
+    "rating": "7.5",
+    "rating_5based": 3.8,
+    "stream_icon": "http://example.com/poster.jpg",
+    "stream_id": 2,
+    "stream_type": "movie"
+  }
+]

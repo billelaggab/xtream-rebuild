@@ -1,0 +1,26 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "js": {
+    "data": [
+      {
+        "added": "<dynamic>",
+        "category_id": "2",
+        "cmd": "http://example.test:8080/movie/viewer1/0123456789abcdef0123456789abcdef/2.mp4",
+        "description": "",
+        "id": "2",
+        "is_series": 0,
+        "logo": "http://example.com/poster.jpg",
+        "name": "Big Movie",
+        "rating": 3.8,
+        "rating_imdb": "7.5",
+        "screenshot": "http://example.com/poster.jpg",
+        "stream_url": "http://example.test:8080/movie/viewer1/0123456789abcdef0123456789abcdef/2.mp4",
+        "title": "Big Movie"
+      }
+    ],
+    "total_items": 1
+  }
+}

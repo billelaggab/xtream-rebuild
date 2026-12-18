@@ -1,0 +1,13 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "js": {
+    "end_date": "<dynamic>",
+    "id": "1",
+    "name": "viewer1",
+    "phone": "",
+    "status": 1
+  }
+}

@@ -1,0 +1,20 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+[
+  {
+    "added": "<dynamic>",
+    "category_id": "1",
+    "custom_sid": "",
+    "direct_source": "",
+    "epg_channel_id": "news.hd",
+    "name": "News HD",
+    "num": 1,
+    "stream_icon": "http://example.com/logo.png",
+    "stream_id": 1,
+    "stream_type": "live",
+    "tv_archive": 0,
+    "tv_archive_duration": 0
+  }
+]

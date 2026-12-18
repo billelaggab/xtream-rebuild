@@ -1,0 +1,5 @@
+status: 200
+content-type: application/xml; charset=utf-8
+location: 
+---
+<items><channel><title>News HD</title><stream_display_name>News HD</stream_display_name><channel_id>1</channel_id><stream_id>1</stream_id><category_id>1</category_id><category_title>News</category_title><stream_icon>http://example.com/logo.png</stream_icon><desc_image>http://example.com/logo.png</desc_image><epg_channel_id>news.hd</epg_channel_id><stream_source>http://example.test:8080/live/viewer1/viewer-pass-1/1.ts</stream_source><stream_url>http://example.test:8080/live/viewer1/viewer-pass-1/1.ts</stream_url><tv_archive>0</tv_archive><tv_archive_duration>0</tv_archive_duration><description></description><playlist_url>http://example.test:8080/enigma2.php?category_id=1&amp;password=viewer-pass-1&amp;type=get_live_streams&amp;username=viewer1</playlist_url></channel></items>

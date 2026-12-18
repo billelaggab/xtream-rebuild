@@ -1,0 +1,46 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "info": {
+    "actors": "Actor One",
+    "age": "",
+    "audio": {},
+    "backdrop_path": [],
+    "bitrate": 0,
+    "cast": "Actor One",
+    "country": "",
+    "cover_big": "http://example.com/poster.jpg",
+    "description": "An action movie",
+    "director": "Director One",
+    "duration": "01:30:00",
+    "duration_secs": 5400,
+    "episode_run_time": "",
+    "genre": "Action",
+    "is_adult": false,
+    "kinopoisk_url": "",
+    "movie_image": "http://example.com/poster.jpg",
+    "mpaa_rating": "",
+    "name": "Big Movie",
+    "o_name": "Big Movie",
+    "plot": "An action movie",
+    "rating": "7.5",
+    "rating_5based": 3.8,
+    "rating_count_kinopoisk": 0,
+    "releasedate": "2024-01-02",
+    "subtitles": [],
+    "tmdb_id": "",
+    "video": {},
+    "youtube_trailer": ""
+  },
+  "movie_data": {
+    "added": "<dynamic>",
+    "category_id": "2",
+    "container_extension": "mp4",
+    "custom_sid": "",
+    "direct_source": "",
+    "name": "Big Movie",
+    "stream_id": 2
+  }
+}

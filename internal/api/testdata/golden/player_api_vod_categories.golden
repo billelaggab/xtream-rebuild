@@ -1,0 +1,11 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+[
+  {
+    "category_id": "2",
+    "category_name": "Action Movies",
+    "parent_id": 0
+  }
+]

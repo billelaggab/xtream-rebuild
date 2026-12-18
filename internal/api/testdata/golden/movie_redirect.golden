@@ -1,0 +1,6 @@
+status: 302
+content-type: text/html; charset=utf-8
+location: http://example.com/movie.mp4
+---
+<a href="http://example.com/movie.mp4">Found</a>.
+

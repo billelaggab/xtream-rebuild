@@ -1,0 +1,11 @@
+status: 200
+content-type: audio/x-mpegurl; charset=utf-8
+location: 
+---
+#EXTM3U
+#EXTINF:-1 tvg-id="news.hd" tvg-name="News HD" tvg-logo="http://example.com/logo.png" group-title="News",News HD
+http://example.test:8080/live/viewer1/viewer-pass-1/1.ts
+#EXTINF:-1 tvg-id="" tvg-name="Big Movie" tvg-logo="http://example.com/poster.jpg" group-title="VOD | Action Movies",Big Movie
+http://example.test:8080/movie/viewer1/viewer-pass-1/2.mp4
+#EXTINF:-1 tvg-id="" tvg-name="Pilot" tvg-logo="" group-title="SERIES | Night Show",Pilot
+http://example.test:8080/series/viewer1/viewer-pass-1/1.mp4

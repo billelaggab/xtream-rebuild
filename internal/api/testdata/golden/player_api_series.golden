@@ -1,0 +1,24 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+[
+  {
+    "backdrop_path": [],
+    "cast": "",
+    "category_id": "3",
+    "cover": "http://example.com/series.jpg",
+    "director": "",
+    "episode_run_time": "",
+    "genre": "",
+    "last_modified": "<dynamic>",
+    "name": "Night Show",
+    "num": 1,
+    "plot": "A drama series",
+    "rating": "8.1",
+    "rating_5based": 0,
+    "releaseDate": "",
+    "series_id": 1,
+    "youtube_trailer": ""
+  }
+]

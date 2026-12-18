@@ -1,0 +1,114 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "available_channels": {
+    "1": {
+      "added": "<dynamic>",
+      "category_id": "1",
+      "category_name": "News",
+      "container_extension": "ts",
+      "custom_sid": "",
+      "direct_source": "",
+      "epg_channel_id": "news.hd",
+      "live": 1,
+      "name": "News HD",
+      "num": 1,
+      "series_no": null,
+      "stream_icon": "http://example.com/logo.png",
+      "stream_id": 1,
+      "stream_type": "live",
+      "tv_archive": 0,
+      "tv_archive_duration": 0,
+      "type_name": "Live Stream"
+    },
+    "2": {
+      "added": "<dynamic>",
+      "category_id": "2",
+      "category_name": "Action Movies",
+      "container_extension": "mp4",
+      "custom_sid": "",
+      "direct_source": "",
+      "epg_channel_id": "",
+      "live": 0,
+      "name": "Big Movie",
+      "num": 2,
+      "series_no": null,
+      "stream_icon": "http://example.com/poster.jpg",
+      "stream_id": 2,
+      "stream_type": "movie",
+      "tv_archive": 0,
+      "tv_archive_duration": 0,
+      "type_name": "Movie"
+    },
+    "series_1": {
+      "added": "<dynamic>",
+      "category_id": "3",
+      "category_name": "Night Show",
+      "container_extension": "mp4",
+      "custom_sid": "",
+      "direct_source": "",
+      "epg_channel_id": "",
+      "live": 0,
+      "name": "Night Show - Pilot",
+      "num": 3,
+      "series_no": 1,
+      "stream_icon": "",
+      "stream_id": 1,
+      "stream_type": "series",
+      "tv_archive": 0,
+      "tv_archive_duration": 0,
+      "type_name": "Series"
+    }
+  },
+  "categories": {
+    "live": [
+      {
+        "category_id": "1",
+        "category_name": "News",
+        "parent_id": 0
+      }
+    ],
+    "series": [
+      {
+        "category_id": "3",
+        "category_name": "Drama",
+        "parent_id": 0
+      }
+    ],
+    "vod": [
+      {
+        "category_id": "2",
+        "category_name": "Action Movies",
+        "parent_id": 0
+      }
+    ]
+  },
+  "server_info": {
+    "https_port": "8443",
+    "port": "8080",
+    "rtmp_port": "8880",
+    "server_protocol": "http",
+    "time_now": "<dynamic>",
+    "timestamp_now": "<dynamic>",
+    "timezone": "UTC",
+    "url": "example.test"
+  },
+  "user_info": {
+    "active_cons": "0",
+    "allowed_output_formats": [
+      "m3u8",
+      "ts"
+    ],
+    "auth": 1,
+    "created_at": "<dynamic>",
+    "exp_date": "<dynamic>",
+    "is_trial": "0",
+    "max_connections": "1",
+    "message": "Welcome",
+    "password": "viewer-pass-1",
+    "status": "Active",
+    "username": "viewer1"
+  }
+}

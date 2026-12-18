@@ -1,0 +1,25 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "js": {
+    "data": [
+      {
+        "archive": 0,
+        "censored": 0,
+        "cmd": "/ch/1_",
+        "epg_channel_id": "news.hd",
+        "hd": 0,
+        "id": "1",
+        "logo": "http://example.com/logo.png",
+        "name": "News HD",
+        "number": "1",
+        "status": 1,
+        "tv_archive_duration": 0,
+        "tv_genre_id": "1"
+      }
+    ],
+    "total_items": 1
+  }
+}

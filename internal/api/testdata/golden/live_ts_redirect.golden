@@ -1,0 +1,6 @@
+status: 302
+content-type: text/html; charset=utf-8
+location: /live/viewer1/viewer-pass-1/1.m3u8
+---
+<a href="/live/viewer1/viewer-pass-1/1.m3u8">Found</a>.
+

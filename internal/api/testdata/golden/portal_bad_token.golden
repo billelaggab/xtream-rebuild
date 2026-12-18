@@ -1,0 +1,9 @@
+status: 401
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "js": {
+    "error": "Authorization failed"
+  }
+}

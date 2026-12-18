@@ -1,0 +1,5 @@
+status: 200
+content-type: application/xml; charset=utf-8
+location: 
+---
+<items><channel><title>Action Movies</title><category_title>Action Movies</category_title><category_id>2</category_id><id>2</id><description>Movie Streams Category</description><playlist_name>Movie [ Action Movies ]</playlist_name><playlist_url>http://example.test:8080/enigma2.php?category_id=2&amp;password=viewer-pass-1&amp;type=get_vod_streams&amp;username=viewer1</playlist_url></channel></items>

@@ -1,0 +1,20 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "js": {
+    "data": [
+      {
+        "active": 1,
+        "alias": "Drama",
+        "censored": 0,
+        "id": "3",
+        "name": "Drama",
+        "num": 1,
+        "title": "Drama"
+      }
+    ],
+    "total_items": 1
+  }
+}

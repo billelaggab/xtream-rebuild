@@ -1,0 +1,15 @@
+status: 200
+content-type: application/xml; charset=utf-8
+location: 
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<tv generator-info-name="Xtream Rebuild">
+  <channel id="news.hd">
+    <display-name>News HD</display-name>
+    <icon src="http://example.com/logo.png"/>
+  </channel>
+  <programme start="<datetime>" stop="<datetime>" channel="news.hd">
+    <title lang="en">Evening News</title>
+    <desc lang="en">Daily bulletin</desc>
+  </programme>
+</tv>

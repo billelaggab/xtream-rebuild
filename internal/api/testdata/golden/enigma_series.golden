@@ -1,0 +1,5 @@
+status: 200
+content-type: application/xml; charset=utf-8
+location: 
+---
+<items><channel><title>Night Show</title><series_id>1</series_id><id>1</id><cover>http://example.com/series.jpg</cover><stream_icon>http://example.com/series.jpg</stream_icon><desc_image>http://example.com/series.jpg</desc_image><category_id>3</category_id><category_title>Drama</category_title><description>A drama series</description><stream_source></stream_source><playlist_url>http://example.test:8080/enigma2.php?password=viewer-pass-1&amp;series_id=1&amp;type=get_seasons&amp;username=viewer1</playlist_url></channel></items>

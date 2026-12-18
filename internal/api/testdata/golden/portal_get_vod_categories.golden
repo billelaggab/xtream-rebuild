@@ -1,0 +1,20 @@
+status: 200
+content-type: application/json; charset=utf-8
+location: 
+---
+{
+  "js": {
+    "data": [
+      {
+        "active": 1,
+        "alias": "Action Movies",
+        "censored": 0,
+        "id": "2",
+        "name": "Action Movies",
+        "num": 1,
+        "title": "Action Movies"
+      }
+    ],
+    "total_items": 1
+  }
+}
