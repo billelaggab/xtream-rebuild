@@ -2,7 +2,7 @@
 
 إعادة بناء حديثة (Clean-room) لمنظومة **Xtream UI / Xtream Codes Reborn** مع الحفاظ على توافق كامل مع العملاء القدامى.
 
-> **الحالة:** المراحل 0–3 **منجزة ومختبرة** محلياً وعلى خادم Docker: لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. يشمل ذلك توافق العملاء (`player_api.php`، `get.php`، `xmltv.php`، `portal.php` لـ MAG، `enigma2.php`)، VOD/Series/EPG، لوحة الإدارة الكاملة ومنطقة الريسلر، تعدد سيرفرات LB مع تليمتري، بروفايلات ترميز، on-demand، TV Archive/timeshift، أمان (حظر IP/UA، Flood، مكافحة المشاركة)، و`/metrics` + لوحة صحة. المرحلة 4 (الترحيل من النظام القديم والتشغيل الإنتاجي) متبقية — انظر [`docs/06-roadmap.md`](docs/06-roadmap.md).
+> **الحالة:** المراحل 0–3 **منجزة ومختبرة** محلياً وعلى خادم Docker: لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. يشمل ذلك توافق العملاء (`player_api.php`، `get.php`، `xmltv.php`، `portal.php` لـ MAG، `enigma2.php`)، VOD/Series/EPG، لوحة الإدارة الكاملة ومنطقة الريسلر، تعدد سيرفرات LB مع تليمتري، بروفايلات ترميز، on-demand، TV Archive/timeshift، أمان (حظر IP/UA، Flood، مكافحة المشاركة)، و`/metrics` + لوحة صحة. **المرحلة 4 جارية:** أداة الترحيل `cmd/migrate` جاهزة ومختبرة (dry-run/apply/idempotent/ترقية كلمات المرور إلى Argon2id)؛ بقية مخرجات التشغيل الإنتاجي (نسخ احتياطي، نشر، اختبارات عقد/حمل) قيد الإنجاز — انظر [`docs/05-migration.md`](docs/05-migration.md) و[`docs/06-roadmap.md`](docs/06-roadmap.md).
 
 ---
 
@@ -76,6 +76,21 @@ docker compose up -d --build
 
 > ملاحظة: `streamd` يدير مصادر الشبكة (HTTP/HLS/RTMP) أو مسارات ملفات محلية داخل حاويته. أي مسار ملف محلي يجب أن يكون متاحاً داخل حاوية `streamd`.
 
+### الترحيل من Xtream UI القديم
+
+أداة `cmd/migrate` تستورد قاعدة `xtream_iptvpro` دون تعديلها، مع تقرير dry-run افتراضي وتشغيل idempotent عبر `legacy_id`، وترقية كلمات المرور القديمة إلى Argon2id عند أول دخول ناجح:
+
+```bash
+# dry-run (لا يكتب شيئاً) — أضف --migrate-target لتطبيق migrations الهدف أولاً
+go run ./cmd/migrate --source-dsn "..." --target-dsn "..." --migrate-target --dry-run --report reports/migration.json
+# apply
+go run ./cmd/migrate --source-dsn "..." --target-dsn "..." --apply --source-label prod-2026-12
+# أو عبر Docker (بروفايل tools)
+docker compose --profile tools run --rm migrate --dry-run --report /reports/migration.json
+```
+
+التفاصيل الكاملة (خريطة التحويل، الصيغ المدعومة، المخاطر) في [`docs/05-migration.md`](docs/05-migration.md).
+
 ### الأسرار والإعدادات
 
 كل شيء يُضبط عبر متغيرات البيئة في `.env` (انظر `.env.example`): كلمة مرور قاعدة البيانات، كلمة مرور المشرف الأولية، `INTERNAL_TOKEN` (بين `api` و`streamd`)، و`PUBLIC_HOST`/`PUBLIC_HTTP_PORT` (العنوان المُعلن لعملاء IPTV). القيم الافتراضية في `docker-compose.yml` **للتطوير فقط**.
@@ -101,10 +116,13 @@ go vet ./cmd/... ./internal/...         # تحليل ساكن
 # اختبار E2E كامل ضد MariaDB حقيقية (يُعيد تهيئة الجداول في قاعدة الاختبار):
 XTREAM_E2E_DSN="xtream:pass@tcp(127.0.0.1:3306)/xtream_test?parseTime=true&multiStatements=true&charset=utf8mb4" \
   go test ./internal/api -run TestEndToEndPhase1 -v
+# اختبار ترحيل كامل (يفرّغ قاعدة الهدف؛ يتطلب نسخة قديمة وقاعدة هدف منفصلة):
+XTREAM_MIGRATE_SOURCE_DSN="..." XTREAM_MIGRATE_TARGET_DSN="..." \
+  go test ./internal/migrate -run TestRunIntegration -v
 cd web && npm run build                 # بناء الواجهة
 ```
 
-ما يغطيه اختبار E2E (`TestEndToEndPhase1/2/3`): تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، VOD/Series/EPG/XMLTV، الريسلر والتذاكر، تعدد السيرفرات والتليمتري، بروفايلات الترميز، MAG (`portal.php`) وEnigma2 (`enigma2.php`)، الحظر/Flood/مكافحة المشاركة، و`/stream-auth/*` و`/metrics`.
+ما يغطيه اختبار E2E (`TestEndToEndPhase1/2/3/4`): تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، VOD/Series/EPG/XMLTV، الريسلر والتذاكر، تعدد السيرفرات والتليمتري، بروفايلات الترميز، MAG (`portal.php`) وEnigma2 (`enigma2.php`)، الحظر/Flood/مكافحة المشاركة، `/stream-auth/*` و`/metrics`، ودخول كلمات المرور القديمة (MD5/SHA/bcrypt/plain) مع ترقيتها إلى Argon2id. اختبار التكامل `TestRunIntegration` يغطي dry-run وapply وإعادة التشغيل idempotent للترحيل.
 
 ---
 
@@ -114,18 +132,21 @@ cd web && npm run build                 # بناء الواجهة
 xtream-rebuild/
 ├── cmd/
 │   ├── api/              # خادم HTTP: REST إداري + واجهات Xtream القديمة + /internal/streamd
+│   ├── migrate/          # أداة ترحيل xtream_iptvpro (dry-run/apply/idempotent)
 │   └── streamd/          # Agent البث: polling للأهداف + heartbeat + إدارة عمليات FFmpeg/HLS
 ├── internal/
 │   ├── api/              # المسارات، الوسائط (auth/CSRF/logging)، المعالجات
-│   ├── auth/             # Argon2id، جلسات، رموز
+│   ├── auth/             # Argon2id + توافق صيغ قديمة (bcrypt/md5/sha1/sha256/plain)، جلسات، رموز
 │   ├── domain/           # نماذج المجال
+│   ├── migrate/          # خطوات الترحيل والتقارير والتحويلات
 │   └── platform/         # config، db + migrations runner
 ├── web/                  # Next.js 16 + React 19 + Tailwind v4 (واجهة إدارة عربية RTL)
-├── migrations/           # 0001_init.sql … 0003_phase3.sql (MariaDB 11.4)
+├── migrations/           # 0001_init.sql … 0004_phase4.sql (MariaDB 11.4)
 ├── nginx/edge.conf       # نقطة الدخول: /api، /live، player_api.php، get.php، واجهة الويب
 ├── nginx/rtmp.conf       # بروفايل rtmp الاختياري: nginx-rtmp + hooks المصادقة
 ├── docs/                 # وثائق المرحلة 0 والمعمارية
 ├── Dockerfile.api
+├── Dockerfile.migrate
 ├── Dockerfile.streamd
 ├── docker-compose.yml
 ├── Makefile
@@ -142,7 +163,7 @@ xtream-rebuild/
 
 ### غير مشمول بعد (المرحلة 4)
 
-- أداة الترحيل من `xtream_iptvpro` مع dry-run واختبار ترحيل نسخة حقيقية.
+- ~~أداة الترحيل من `xtream_iptvpro` مع dry-run~~ ✅ (جاهزة ومختبرة؛ اختبار نسخة حقيقية يتطلب نسخة DB القديمة).
 - النسخ الاحتياطي/الاستعادة + cron، سكربت التثبيت الإنتاجي ووثائق النشر، اختبارات الحمل والأمان، واختبارات العقد (Golden).
 - القلب التلقائي للقنوات بين السيرفرات عند فشل السيرفر.
 

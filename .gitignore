@@ -26,6 +26,7 @@ coverage.out
 data/
 tmp/
 logs/
+reports/
 *.log
 *.sqlite
 

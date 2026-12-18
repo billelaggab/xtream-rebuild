@@ -87,6 +87,22 @@ services:
     expose:
       - "3000"
 
+  # One-off migration tool: docker compose --profile tools run --rm migrate --help
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.migrate
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MIGRATE_SOURCE_DSN: "${MIGRATE_SOURCE_DSN:-}"
+      MIGRATE_TARGET_DSN: "${MIGRATE_TARGET_DSN:-xtream:${DB_PASSWORD:-change-me-db-password}@tcp(db:3306)/xtream?parseTime=true&multiStatements=true&charset=utf8mb4&loc=UTC}"
+      MIGRATIONS_DIR: "/app/migrations"
+    volumes:
+      - ./reports:/reports
+
   # Optional nginx-rtmp node for RTMP ingest / HTTP-FLV with auth hooks.
   # Not started by default: docker compose --profile rtmp up -d nginx-rtmp
   nginx-rtmp:

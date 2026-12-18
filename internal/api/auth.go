@@ -109,6 +109,15 @@ func (s *Server) authenticateSubscriber(ctx context.Context, username, password 
 	if sub.ExpiresAt != nil && !sub.ExpiresAt.After(time.Now().UTC()) {
 		return nil, errSubscriberExpired
 	}
+	if auth.NeedsRehash(sub.PasswordHash) {
+		if newHash, herr := auth.HashPassword(password); herr == nil {
+			if _, uerr := s.db.ExecContext(ctx, `UPDATE subscribers SET password_hash = ? WHERE id = ?`, newHash, sub.ID); uerr != nil {
+				log.Printf("subscriber password rehash error: %v", uerr)
+			} else {
+				sub.PasswordHash = newHash
+			}
+		}
+	}
 	return sub, nil
 }
 
@@ -142,7 +151,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 SELECT a.id, a.username, a.password_hash, a.role_id, r.name, r.permissions, a.status
 FROM staff_accounts a JOIN roles r ON r.id = a.role_id
 WHERE a.username = ?`, req.Username).Scan(&staffID, &username, &passwordHash, &roleID, &roleName, &permsRaw, &status)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !auth.VerifyPassword(req.Password, passwordHash)) {
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
 		return
 	}
@@ -151,9 +160,20 @@ WHERE a.username = ?`, req.Username).Scan(&staffID, &username, &passwordHash, &r
 		writeError(w, http.StatusInternalServerError, "server_error", "login failed")
 		return
 	}
+	if !auth.VerifyPassword(req.Password, passwordHash) {
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
+		return
+	}
 	if status != "active" {
 		writeError(w, http.StatusForbidden, "account_disabled", "account is disabled")
 		return
+	}
+	if auth.NeedsRehash(passwordHash) {
+		if newHash, herr := auth.HashPassword(req.Password); herr == nil {
+			if _, uerr := s.db.ExecContext(r.Context(), `UPDATE staff_accounts SET password_hash = ? WHERE id = ?`, newHash, staffID); uerr != nil {
+				log.Printf("staff password rehash error: %v", uerr)
+			}
+		}
 	}
 
 	var permissions []string
