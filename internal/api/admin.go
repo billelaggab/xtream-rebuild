@@ -1170,14 +1170,16 @@ func (s *Server) handleRemovePackageBouquet(w http.ResponseWriter, r *http.Reque
 // ---------------------------------------------------------------------------
 
 const subscriberSelect = `
-SELECT s.id, s.username, s.package_id, p.name, s.expires_at, s.max_connections, s.active,
+SELECT s.id, s.username, s.package_id, p.name, s.reseller_id, r.username, s.expires_at, s.max_connections, s.active,
        s.play_token, s.notes, s.created_at, s.updated_at
-FROM subscribers s LEFT JOIN packages p ON p.id = s.package_id`
+FROM subscribers s
+LEFT JOIN packages p ON p.id = s.package_id
+LEFT JOIN staff_accounts r ON r.id = s.reseller_id`
 
 func scanSubscriber(sc interface{ Scan(...any) error }) (domain.Subscriber, error) {
 	var sub domain.Subscriber
-	err := sc.Scan(&sub.ID, &sub.Username, &sub.PackageID, &sub.PackageName, &sub.ExpiresAt,
-		&sub.MaxConnections, &sub.Active, &sub.PlayToken, &sub.Notes, &sub.CreatedAt, &sub.UpdatedAt)
+	err := sc.Scan(&sub.ID, &sub.Username, &sub.PackageID, &sub.PackageName, &sub.ResellerID, &sub.ResellerName,
+		&sub.ExpiresAt, &sub.MaxConnections, &sub.Active, &sub.PlayToken, &sub.Notes, &sub.CreatedAt, &sub.UpdatedAt)
 	return sub, err
 }
 
@@ -1186,7 +1188,18 @@ func (s *Server) getSubscriber(ctx context.Context, id int64) (domain.Subscriber
 }
 
 func (s *Server) handleListSubscribers(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.QueryContext(r.Context(), subscriberSelect+` ORDER BY s.id DESC`)
+	query := subscriberSelect + ` WHERE 1 = 1`
+	args := []any{}
+	if info := currentAuth(r); isReseller(info) {
+		query += ` AND s.reseller_id = ?`
+		args = append(args, info.StaffID)
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		query += ` AND s.username LIKE ?`
+		args = append(args, "%"+q+"%")
+	}
+	query += ` ORDER BY s.id DESC`
+	rows, err := s.db.QueryContext(r.Context(), query, args...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "could not load subscribers")
 		return
@@ -1208,6 +1221,7 @@ type subscriberCreateReq struct {
 	Username       string  `json:"username"`
 	Password       string  `json:"password"`
 	PackageID      *int64  `json:"package_id"`
+	ResellerID     *int64  `json:"reseller_id"`
 	ExpiresAt      *string `json:"expires_at"`
 	MaxConnections *int    `json:"max_connections"`
 	Active         *bool   `json:"active"`
@@ -1235,6 +1249,17 @@ func (s *Server) handleCreateSubscriber(w http.ResponseWriter, r *http.Request) 
 	if req.Username == "" {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "username is required")
 		return
+	}
+	if info := currentAuth(r); isReseller(info) {
+		req.ResellerID = &info.StaffID
+		if req.PackageID != nil {
+			var allowed int
+			if err := s.db.QueryRowContext(r.Context(), `
+SELECT COUNT(*) FROM reseller_packages WHERE reseller_id = ? AND package_id = ?`, info.StaffID, *req.PackageID).Scan(&allowed); err != nil || allowed == 0 {
+				writeError(w, http.StatusForbidden, "forbidden", "package is not assigned to this reseller")
+				return
+			}
+		}
 	}
 
 	generated := ""
@@ -1304,9 +1329,9 @@ func (s *Server) handleCreateSubscriber(w http.ResponseWriter, r *http.Request) 
 	}
 
 	res, err := s.db.ExecContext(r.Context(), `
-INSERT INTO subscribers (username, password_hash, package_id, expires_at, max_connections, active, play_token, notes)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		req.Username, passwordHash, req.PackageID, expiresAt, maxConnections, active, playToken, notes)
+INSERT INTO subscribers (username, password_hash, package_id, reseller_id, expires_at, max_connections, active, play_token, notes)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		req.Username, passwordHash, req.PackageID, req.ResellerID, expiresAt, maxConnections, active, playToken, notes)
 	if err != nil {
 		writeError(w, http.StatusConflict, "conflict", "could not create subscriber (username must be unique)")
 		return
@@ -1325,10 +1350,19 @@ type subscriberUpdateReq struct {
 	Username       *string `json:"username"`
 	Password       *string `json:"password"`
 	PackageID      *int64  `json:"package_id"`
+	ResellerID     *int64  `json:"reseller_id"`
 	ExpiresAt      *string `json:"expires_at"`
 	MaxConnections *int    `json:"max_connections"`
 	Active         *bool   `json:"active"`
 	Notes          *string `json:"notes"`
+}
+
+func subscriberOwnedBy(r *http.Request, sub domain.Subscriber) bool {
+	info := currentAuth(r)
+	if !isReseller(info) {
+		return true
+	}
+	return sub.ResellerID != nil && *sub.ResellerID == info.StaffID
 }
 
 func (s *Server) handleUpdateSubscriber(w http.ResponseWriter, r *http.Request) {
@@ -1346,6 +1380,10 @@ func (s *Server) handleUpdateSubscriber(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "server_error", "could not load subscriber")
 		return
 	}
+	if !subscriberOwnedBy(r, existing) {
+		writeError(w, http.StatusForbidden, "forbidden", "subscriber is not yours")
+		return
+	}
 	var existingHash string
 	if err := s.db.QueryRowContext(r.Context(), `SELECT password_hash FROM subscribers WHERE id = ?`, id).Scan(&existingHash); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "could not load subscriber")
@@ -1361,7 +1399,18 @@ func (s *Server) handleUpdateSubscriber(w http.ResponseWriter, r *http.Request) 
 		existing.Username = strings.TrimSpace(*req.Username)
 	}
 	if req.PackageID != nil {
+		if info := currentAuth(r); isReseller(info) {
+			var allowed int
+			if err := s.db.QueryRowContext(r.Context(), `
+SELECT COUNT(*) FROM reseller_packages WHERE reseller_id = ? AND package_id = ?`, info.StaffID, *req.PackageID).Scan(&allowed); err != nil || allowed == 0 {
+				writeError(w, http.StatusForbidden, "forbidden", "package is not assigned to this reseller")
+				return
+			}
+		}
 		existing.PackageID = req.PackageID
+	}
+	if req.ResellerID != nil && !isReseller(currentAuth(r)) {
+		existing.ResellerID = req.ResellerID
 	}
 	if req.ExpiresAt != nil {
 		if strings.TrimSpace(*req.ExpiresAt) == "" {
@@ -1404,9 +1453,9 @@ func (s *Server) handleUpdateSubscriber(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if _, err := s.db.ExecContext(r.Context(), `
-UPDATE subscribers SET username = ?, password_hash = ?, package_id = ?, expires_at = ?,
+UPDATE subscribers SET username = ?, password_hash = ?, package_id = ?, reseller_id = ?, expires_at = ?,
        max_connections = ?, active = ?, notes = ? WHERE id = ?`,
-		existing.Username, passwordHash, existing.PackageID, existing.ExpiresAt,
+		existing.Username, passwordHash, existing.PackageID, existing.ResellerID, existing.ExpiresAt,
 		existing.MaxConnections, existing.Active, existing.Notes, id); err != nil {
 		writeError(w, http.StatusConflict, "conflict", "could not update subscriber (username must be unique)")
 		return
@@ -1420,6 +1469,10 @@ func (s *Server) handleDeleteSubscriber(w http.ResponseWriter, r *http.Request) 
 	id, err := pathID(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_id", "invalid subscriber id")
+		return
+	}
+	if existing, err := s.getSubscriber(r.Context(), id); err == nil && !subscriberOwnedBy(r, existing) {
+		writeError(w, http.StatusForbidden, "forbidden", "subscriber is not yours")
 		return
 	}
 	res, err := s.db.ExecContext(r.Context(), `DELETE FROM subscribers WHERE id = ?`, id)

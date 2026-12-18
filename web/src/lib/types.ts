@@ -96,6 +96,156 @@ export type Subscriber = {
   notes?: string;
 };
 
+export type VOD = {
+  id: number;
+  name: string;
+  category_id: number | null;
+  category_name?: string;
+  source_url: string;
+  logo_url: string;
+  enabled: boolean;
+  container_extension: string;
+  rating: number;
+  rating_5based: number;
+  plot: string;
+  cast: string;
+  director: string;
+  genre: string;
+  release_date: string;
+  duration_secs: number;
+  tmdb_id: string;
+  youtube_trailer: string;
+  backdrop_url: string;
+  is_adult: boolean;
+  added_at: string;
+};
+
+export type Episode = {
+  id: number;
+  series_id: number;
+  season_id?: number | null;
+  season_number: number;
+  episode_num: number;
+  title: string;
+  source_url: string;
+  container_extension: string;
+  plot: string;
+  duration_secs: number;
+  rating: number;
+  logo_url: string;
+  enabled: boolean;
+  added_at: string;
+};
+
+export type Season = {
+  id: number;
+  series_id: number;
+  season_number: number;
+  name: string;
+  overview: string;
+  air_date: string;
+  cover_url: string;
+  cover_big_url: string;
+  episodes?: Episode[];
+};
+
+export type Series = {
+  id: number;
+  name: string;
+  category_id: number | null;
+  category_name?: string;
+  cover_url: string;
+  backdrop_url: string;
+  plot: string;
+  cast: string;
+  director: string;
+  genre: string;
+  release_date: string;
+  rating: number;
+  rating_5based: number;
+  youtube_trailer: string;
+  episode_run_time: string;
+  enabled: boolean;
+  episode_count: number;
+  season_count: number;
+  seasons?: Season[];
+};
+
+export type EPGSource = {
+  id: number;
+  name: string;
+  url: string;
+  last_imported_at?: string;
+  last_status?: string;
+  programme_count: number;
+  channel_count: number;
+};
+
+export type EPGChannel = {
+  id: number;
+  source_id?: number;
+  xmltv_id: string;
+  display_name: string;
+  icon_url: string;
+  programme_count: number;
+};
+
+export type EPGProgramme = {
+  id: number;
+  epg_channel_id: string;
+  title: string;
+  description: string;
+  lang: string;
+  start_at: string;
+  stop_at: string;
+};
+
+export type Role = {
+  id: number;
+  name: string;
+  permissions: string[];
+  staff_count: number;
+};
+
+export type PackageLite = { id: number; name: string };
+
+export type Reseller = {
+  id: number;
+  username: string;
+  role_id: number;
+  role_name: string;
+  parent_id?: number | null;
+  parent_name?: string;
+  credits: number;
+  status: string;
+  packages: PackageLite[];
+};
+
+export type TicketMessage = {
+  id: number;
+  ticket_id: number;
+  sender: string;
+  staff_id?: number | null;
+  staff_username?: string;
+  body: string;
+  created_at: string;
+};
+
+export type Ticket = {
+  id: number;
+  subscriber_id?: number | null;
+  subscriber_username?: string;
+  staff_id?: number | null;
+  staff_username?: string;
+  subject: string;
+  status: string;
+  priority: string;
+  message_count: number;
+  messages?: TicketMessage[];
+  created_at: string;
+  updated_at: string;
+};
+
 export type ActiveSession = {
   id: number;
   subscriber_id: number;

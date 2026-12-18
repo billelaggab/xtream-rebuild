@@ -2,6 +2,7 @@ package api
 
 import (
 	"testing"
+	"time"
 )
 
 func TestParseStreamFile(t *testing.T) {
@@ -42,6 +43,34 @@ func TestAttrEscape(t *testing.T) {
 	got := attrEscape("News \"HD\"\nChannel")
 	if got != "News 'HD' Channel" {
 		t.Fatalf("unexpected escape: %q", got)
+	}
+}
+
+func TestParseXMLTVTime(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"20240102030405 +0000", "2024-01-02T03:04:05Z", true},
+		{"20240102030405 +0200", "2024-01-02T01:04:05Z", true},
+		{"20240102030405", "2024-01-02T03:04:05Z", true},
+		{"not-a-date", "", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		got, err := parseXMLTVTime(tc.in)
+		if tc.ok {
+			if err != nil {
+				t.Errorf("parseXMLTVTime(%q) error: %v", tc.in, err)
+				continue
+			}
+			if got.Format("2006-01-02T15:04:05Z") != tc.want {
+				t.Errorf("parseXMLTVTime(%q) = %s, want %s", tc.in, got.Format(time.RFC3339), tc.want)
+			}
+		} else if err == nil {
+			t.Errorf("parseXMLTVTime(%q) expected error, got %v", tc.in, got)
+		}
 	}
 }
 

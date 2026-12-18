@@ -15,6 +15,11 @@ func Bootstrap(ctx context.Context, conn *sql.DB, cfg config.Config) error {
 	if _, err := conn.ExecContext(ctx, `INSERT IGNORE INTO roles (name, permissions) VALUES ('Admin', '["*"]')`); err != nil {
 		return err
 	}
+	if _, err := conn.ExecContext(ctx, `
+INSERT IGNORE INTO roles (name, permissions) VALUES
+('Reseller', '["dashboard.read","catalog.read","subscribers.read","subscribers.write","tickets.read","tickets.write"]')`); err != nil {
+		return err
+	}
 
 	var roleID int64
 	if err := conn.QueryRowContext(ctx, `SELECT id FROM roles WHERE name = 'Admin'`).Scan(&roleID); err != nil {

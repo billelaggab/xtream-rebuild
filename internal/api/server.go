@@ -63,9 +63,16 @@ func (s *Server) routes() {
 	// Legacy-compatible client surface.
 	s.mux.HandleFunc("GET /player_api.php", s.handlePlayerAPI)
 	s.mux.HandleFunc("POST /player_api.php", s.handlePlayerAPI)
+	s.mux.HandleFunc("GET /panel_api.php", s.handlePanelAPI)
+	s.mux.HandleFunc("POST /panel_api.php", s.handlePanelAPI)
+	s.mux.HandleFunc("GET /xmltv.php", s.handleXMLTV)
 	s.mux.HandleFunc("GET /get.php", s.handleGetPlaylist)
 	s.mux.HandleFunc("GET /live/{username}/{password}/{file}", s.handleLivePlaylist)
 	s.mux.HandleFunc("GET /live/{username}/{password}/{streamID}/{segment}", s.handleLiveSegment)
+	s.mux.HandleFunc("GET /movie/{username}/{password}/{file}", s.handleMoviePlay)
+	s.mux.HandleFunc("HEAD /movie/{username}/{password}/{file}", s.handleMoviePlay)
+	s.mux.HandleFunc("GET /series/{username}/{password}/{file}", s.handleSeriesPlay)
+	s.mux.HandleFunc("HEAD /series/{username}/{password}/{file}", s.handleSeriesPlay)
 
 	// Admin API: auth.
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
@@ -118,6 +125,57 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/v1/subscribers", s.protect(s.handleCreateSubscriber, "subscribers.write"))
 	s.mux.Handle("PUT /api/v1/subscribers/{id}", s.protect(s.handleUpdateSubscriber, "subscribers.write"))
 	s.mux.Handle("DELETE /api/v1/subscribers/{id}", s.protect(s.handleDeleteSubscriber, "subscribers.write"))
+
+	// Admin API: VOD (streams of type vod + vod_details).
+	s.mux.Handle("GET /api/v1/vod", s.protect(s.handleListVOD, "catalog.read"))
+	s.mux.Handle("POST /api/v1/vod", s.protect(s.handleCreateVOD, "catalog.write"))
+	s.mux.Handle("PUT /api/v1/vod/{id}", s.protect(s.handleUpdateVOD, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/vod/{id}", s.protect(s.handleDeleteVOD, "catalog.write"))
+
+	// Admin API: series, seasons, episodes.
+	s.mux.Handle("GET /api/v1/series", s.protect(s.handleListSeries, "catalog.read"))
+	s.mux.Handle("POST /api/v1/series", s.protect(s.handleCreateSeries, "catalog.write"))
+	s.mux.Handle("GET /api/v1/series/{id}", s.protect(s.handleGetSeries, "catalog.read"))
+	s.mux.Handle("PUT /api/v1/series/{id}", s.protect(s.handleUpdateSeries, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/series/{id}", s.protect(s.handleDeleteSeries, "catalog.write"))
+	s.mux.Handle("POST /api/v1/series/{id}/seasons", s.protect(s.handleCreateSeason, "catalog.write"))
+	s.mux.Handle("PUT /api/v1/seasons/{id}", s.protect(s.handleUpdateSeason, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/seasons/{id}", s.protect(s.handleDeleteSeason, "catalog.write"))
+	s.mux.Handle("POST /api/v1/series/{id}/episodes", s.protect(s.handleCreateEpisode, "catalog.write"))
+	s.mux.Handle("PUT /api/v1/episodes/{id}", s.protect(s.handleUpdateEpisode, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/episodes/{id}", s.protect(s.handleDeleteEpisode, "catalog.write"))
+	s.mux.Handle("POST /api/v1/bouquets/{id}/series", s.protect(s.handleAddBouquetSeries, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/bouquets/{id}/series/{seriesID}", s.protect(s.handleRemoveBouquetSeries, "catalog.write"))
+
+	// Admin API: EPG sources, channels and programmes.
+	s.mux.Handle("GET /api/v1/epg/sources", s.protect(s.handleListEPGSources, "catalog.read"))
+	s.mux.Handle("POST /api/v1/epg/sources", s.protect(s.handleCreateEPGSource, "catalog.write"))
+	s.mux.Handle("PUT /api/v1/epg/sources/{id}", s.protect(s.handleUpdateEPGSource, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/epg/sources/{id}", s.protect(s.handleDeleteEPGSource, "catalog.write"))
+	s.mux.Handle("POST /api/v1/epg/sources/{id}/import", s.protect(s.handleImportEPGSource, "catalog.write"))
+	s.mux.Handle("GET /api/v1/epg/channels", s.protect(s.handleListEPGChannels, "catalog.read"))
+	s.mux.Handle("GET /api/v1/epg/programmes", s.protect(s.handleListEPGProgrammes, "catalog.read"))
+
+	// Admin API: roles.
+	s.mux.Handle("GET /api/v1/roles", s.protect(s.handleListRoles, "roles.read"))
+	s.mux.Handle("POST /api/v1/roles", s.protect(s.handleCreateRole, "roles.write"))
+	s.mux.Handle("PUT /api/v1/roles/{id}", s.protect(s.handleUpdateRole, "roles.write"))
+	s.mux.Handle("DELETE /api/v1/roles/{id}", s.protect(s.handleDeleteRole, "roles.write"))
+
+	// Admin API: resellers.
+	s.mux.Handle("GET /api/v1/resellers", s.protect(s.handleListResellers, "resellers.read"))
+	s.mux.Handle("POST /api/v1/resellers", s.protect(s.handleCreateReseller, "resellers.write"))
+	s.mux.Handle("PUT /api/v1/resellers/{id}", s.protect(s.handleUpdateReseller, "resellers.write"))
+	s.mux.Handle("DELETE /api/v1/resellers/{id}", s.protect(s.handleDeleteReseller, "resellers.write"))
+	s.mux.Handle("POST /api/v1/resellers/{id}/credits", s.protect(s.handleResellerCredits, "resellers.write"))
+	s.mux.Handle("PUT /api/v1/resellers/{id}/packages", s.protect(s.handleResellerPackages, "resellers.write"))
+
+	// Admin API: support tickets.
+	s.mux.Handle("GET /api/v1/tickets", s.protect(s.handleListTickets, "tickets.read"))
+	s.mux.Handle("POST /api/v1/tickets", s.protect(s.handleCreateTicket, "tickets.write"))
+	s.mux.Handle("GET /api/v1/tickets/{id}", s.protect(s.handleGetTicket, "tickets.read"))
+	s.mux.Handle("PUT /api/v1/tickets/{id}", s.protect(s.handleUpdateTicket, "tickets.write"))
+	s.mux.Handle("POST /api/v1/tickets/{id}/messages", s.protect(s.handleCreateTicketMessage, "tickets.write"))
 
 	// Admin API: settings.
 	s.mux.Handle("GET /api/v1/settings", s.protect(s.handleGetSettings, "settings.read"))

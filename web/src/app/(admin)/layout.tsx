@@ -9,10 +9,16 @@ import type { MeResponse } from "@/lib/types";
 const nav = [
   { href: "/", label: "لوحة القيادة", icon: "▦" },
   { href: "/streams", label: "القنوات والبث", icon: "▶" },
+  { href: "/vod", label: "الأفلام (VOD)", icon: "▣" },
+  { href: "/series", label: "المسلسلات", icon: "▥" },
+  { href: "/epg", label: "دليل البرامج (EPG)", icon: "▩" },
   { href: "/categories", label: "التصنيفات", icon: "▤" },
   { href: "/bouquets", label: "الباقات (Bouquets)", icon: "◈" },
   { href: "/packages", label: "الحزم", icon: "◫" },
   { href: "/subscribers", label: "المشتركون", icon: "☺" },
+  { href: "/resellers", label: "الريسلرون", icon: "♜" },
+  { href: "/tickets", label: "تذاكر الدعم", icon: "✉" },
+  { href: "/roles", label: "الأدوار والصلاحيات", icon: "⚿" },
   { href: "/servers", label: "السيرفرات", icon: "⚙" },
   { href: "/sessions", label: "الجلسات النشطة", icon: "◎" },
 ];

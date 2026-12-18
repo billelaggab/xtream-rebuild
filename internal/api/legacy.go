@@ -170,14 +170,22 @@ func (s *Server) handlePlayerAPI(w http.ResponseWriter, r *http.Request) {
 		s.playerLiveCategories(w, r, sub)
 	case "get_live_streams":
 		s.playerLiveStreams(w, r, sub)
-	case "get_vod_categories", "get_series_categories", "get_vod_streams", "get_series":
-		writeJSON(w, http.StatusOK, []any{})
+	case "get_vod_categories":
+		s.playerVODCategories(w, r, sub)
+	case "get_vod_streams":
+		s.playerVODStreams(w, r, sub)
 	case "get_vod_info":
-		writeJSON(w, http.StatusOK, map[string]any{"info": map[string]any{}, "movie_data": map[string]any{}})
+		s.playerVODInfo(w, r, sub)
+	case "get_series_categories":
+		s.playerSeriesCategories(w, r, sub)
+	case "get_series":
+		s.playerSeriesList(w, r, sub)
 	case "get_series_info":
-		writeJSON(w, http.StatusOK, map[string]any{"seasons": []any{}, "info": map[string]any{}, "episodes": map[string]any{}})
-	case "get_short_epg", "get_simple_data_table":
-		writeJSON(w, http.StatusOK, map[string]any{"epg_listings": []any{}})
+		s.playerSeriesInfo(w, r, sub)
+	case "get_short_epg":
+		s.writeEPGListings(w, r, sub, false)
+	case "get_simple_data_table":
+		s.writeEPGListings(w, r, sub, true)
 	default:
 		_ = ctx
 		writeJSON(w, http.StatusOK, map[string]any{})
@@ -428,6 +436,87 @@ WHERE st.type = 'live' AND st.enabled = 1`
 		}
 		b.WriteString(url)
 		b.WriteString("\n")
+	}
+
+	// VOD entries.
+	vodQuery := `
+SELECT st.id, st.name, COALESCE(st.logo_url, ''), COALESCE(c.name, 'Movies'), COALESCE(vd.container_extension, 'mp4')
+FROM streams st
+LEFT JOIN vod_details vd ON vd.stream_id = st.id
+LEFT JOIN categories c ON c.id = st.category_id
+WHERE st.type = 'vod' AND st.enabled = 1`
+	vodArgs := []any{}
+	if restricted {
+		vodQuery += ` AND st.id IN (
+  SELECT bi.stream_id FROM bouquet_items bi
+  JOIN package_bouquets pb ON pb.bouquet_id = bi.bouquet_id
+  WHERE pb.package_id = ?
+)`
+		vodArgs = append(vodArgs, packageID)
+	}
+	vodQuery += ` ORDER BY c.sort_order, st.id`
+	if vodRows, err := s.db.QueryContext(r.Context(), vodQuery, vodArgs...); err == nil {
+		for vodRows.Next() {
+			var (
+				id                     int64
+				name, logo, group, ext string
+			)
+			if err := vodRows.Scan(&id, &name, &logo, &group, &ext); err != nil {
+				continue
+			}
+			if ext == "" {
+				ext = "mp4"
+			}
+			group = "VOD | " + group
+			if playlistType == "m3u_plus" {
+				fmt.Fprintf(&b, `#EXTINF:-1 tvg-id="" tvg-name="%s" tvg-logo="%s" group-title="%s",%s`+"\n",
+					attrEscape(name), attrEscape(logo), attrEscape(group), name)
+			} else {
+				fmt.Fprintf(&b, "#EXTINF:-1,%s\n", name)
+			}
+			fmt.Fprintf(&b, "%s/movie/%s/%s/%d.%s\n", base, creds.Username, creds.Password, id, ext)
+		}
+		vodRows.Close()
+	}
+
+	// Series episodes.
+	seriesQuery := `
+SELECT e.id, e.title, COALESCE(e.logo_url, ''), se.name, COALESCE(e.container_extension, 'mp4')
+FROM episodes e
+JOIN series se ON se.id = e.series_id
+WHERE e.enabled = 1 AND se.enabled = 1`
+	seriesArgs := []any{}
+	if restricted {
+		seriesQuery += ` AND se.id IN (
+  SELECT bs.series_id FROM bouquet_series bs
+  JOIN package_bouquets pb ON pb.bouquet_id = bs.bouquet_id
+  WHERE pb.package_id = ?
+)`
+		seriesArgs = append(seriesArgs, packageID)
+	}
+	seriesQuery += ` ORDER BY se.name, e.season_number, e.episode_num, e.id`
+	if seriesRows, err := s.db.QueryContext(r.Context(), seriesQuery, seriesArgs...); err == nil {
+		for seriesRows.Next() {
+			var (
+				id                      int64
+				title, logo, group, ext string
+			)
+			if err := seriesRows.Scan(&id, &title, &logo, &group, &ext); err != nil {
+				continue
+			}
+			if ext == "" {
+				ext = "mp4"
+			}
+			group = "SERIES | " + group
+			if playlistType == "m3u_plus" {
+				fmt.Fprintf(&b, `#EXTINF:-1 tvg-id="" tvg-name="%s" tvg-logo="%s" group-title="%s",%s`+"\n",
+					attrEscape(title), attrEscape(logo), attrEscape(group), title)
+			} else {
+				fmt.Fprintf(&b, "#EXTINF:-1,%s\n", title)
+			}
+			fmt.Fprintf(&b, "%s/series/%s/%s/%d.%s\n", base, creds.Username, creds.Password, id, ext)
+		}
+		seriesRows.Close()
 	}
 
 	w.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
