@@ -74,3 +74,13 @@ REQUESTED → STARTING → RUNNING → DEGRADED → STOPPING → STOPPED
 - سجلات مهيكلة JSON مع `stream_id`, `server_id`, `pid`, `request_id`.
 - لوحة صحة تعرض السيرفرات والقنوات والعمليات.
 - مهام الصيانة: تنظيف ملفات HLS القديمة، حذف الجلسات الميتة، تدوير السجلات، النسخ الاحتياطي.
+
+## 9. المنفَّذ في المرحلة 3
+
+- **تعدد السيرفرات:** `streamd` يعرّف نفسه عبر `SERVER_ID` (أو `?server_id=`/`X-Server-Id`)؛ يطلب `GET /internal/streamd/desired` ويستلم فقط القنوات المسندة لسيرفره (أو غير المسندة إن كان السيرفر الرئيسي). كل نبضة تحمل `cpu_percent`, `load_avg`, `mem_percent`, `net_mbps`, `active_streams`, `active_clients`, `agent_version`, `max_streams` وحالة العمليات (`pid`, `status`, `restart_count`, `bitrate_kbps`, `source`, `last_error`). العمليات التي تختفي من النبضة تُعلَّم `stopped`.
+- **الترميز:** عند وجود `transcode_profile_id` يبني `streamd` وسائط FFmpeg: `-c:v <video_codec> -preset <preset> -b:v <kbps>k -maxrate <kbps>k -bufsize <2x>k` و`-vf scale=<w>:<h>` إن حُدِّد العرض/الارتفاع، مع `-c:a <audio_codec> -b:a <kbps>k`. بدون بروفايل: `-c copy`.
+- **On-demand:** طلب العميل يلمس `HLS_DIR/demand/live/<streamID>`؛ `streamd` يبقي القناة ما دام عمر الملف ≤ `ON_DEMAND_IDLE_TIMEOUT` (افتراضي 30s) ثم يوقفها.
+- **TV Archive:** عند `tv_archive=1` يفتح `streamd` خرج HLS ثانياً في `HLS_DIR/timeshift/<streamID>` بمقطع 4s و`hls_list_size = duration_days * 21600`. التسليم عبر `/timeshift/<user>/<pass>/<duration>/<id>.m3u8` والتحقق من `tv_archive=1`.
+- **RTMP:** خدمة `nginx-rtmp` في بروفايل Compose اختياري (`rtmp`) بمنافذ `${RTMP_PORT:-1935}` و`${RTMP_HTTP_PORT:-8088}`. الـ hooks: `on_publish` إلى `/stream-auth/publish?internal_token=...&token=...` و`on_play` إلى `/stream-auth/play?internal_token=...`. يجب مطابقة `internal_token` مع `INTERNAL_TOKEN` و`token` مع إعداد `rtmp.publish_token` (فارغ = رفض النشر). غير مُفعّلة افتراضياً.
+- **مكافحة المشاركة:** إن كان `security.anti_share_enabled` وعدد عناوين IP النشطة للمشترك خلال 30 ثانية ≥ `security.anti_share_max_ips` (وIP الطلب جديد) يُرفض الطلب بـ 403 ويُسجَّل حدث `anti_share`. `Flood` لكل IP خلال دقيقة عبر `security.flood_limit_per_minute` (0 = معطّل) مع 429 و`Retry-After: 60`. الحظر (`blocked_entities`) يُطبَّق على واجهات العملاء القدامى و`/stream-auth/play` (IP أو UA بنمط `LIKE`). `Geo/ISP` يُقرأ من ترويسات `CF-IPCountry`/`X-Geo-Country` و`X-ISP`/`X-AS-Org` عند توفرها.
+- **القيود الحالية:** لا يوجد قلب تلقائي (failover) لقناة إلى سيرفر آخر عند فشل السيرفر؛ الحل الحالي إعادة تشغيل محلية بـ Backoff، وإسناد يدوي عبر `server_id`. كما أن `PLAY` hook لا ينشئ جلسة مشاهدة (الجلسات تُسجَّل عبر مسارات HLS/http).

@@ -65,10 +65,13 @@ services:
     environment:
       API_URL: "http://api:8080"
       INTERNAL_TOKEN: "${INTERNAL_TOKEN:-dev-internal-token}"
+      SERVER_ID: "${STREAM_SERVER_ID:-0}"
       HLS_DIR: "/var/lib/xtream/hls"
       FFMPEG_BIN: "ffmpeg"
       POLL_INTERVAL: "2s"
       HEARTBEAT_INTERVAL: "10s"
+      ON_DEMAND_IDLE_TIMEOUT: "${ON_DEMAND_IDLE_TIMEOUT:-30s}"
+      MAX_STREAMS: "${MAX_STREAMS:-0}"
     volumes:
       - hls_data:/var/lib/xtream/hls
 
@@ -83,6 +86,20 @@ services:
       HOSTNAME: "0.0.0.0"
     expose:
       - "3000"
+
+  # Optional nginx-rtmp node for RTMP ingest / HTTP-FLV with auth hooks.
+  # Not started by default: docker compose --profile rtmp up -d nginx-rtmp
+  nginx-rtmp:
+    image: alfg/nginx-rtmp:latest
+    profiles: ["rtmp"]
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${RTMP_PORT:-1935}:1935"
+      - "${RTMP_HTTP_PORT:-8088}:8088"
+    volumes:
+      - ./nginx/rtmp.conf:/etc/nginx/nginx.conf:ro
 
   edge:
     image: nginx:1.27-alpine

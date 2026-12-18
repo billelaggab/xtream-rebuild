@@ -46,6 +46,13 @@ export type Stream = {
   status: string;
   pid?: number;
   last_error?: string;
+  server_id?: number | null;
+  server_name?: string;
+  transcode_profile_id?: number | null;
+  transcode_profile_name?: string;
+  on_demand: boolean;
+  tv_archive: boolean;
+  tv_archive_duration: number;
 };
 
 export type StreamLite = {
@@ -81,6 +88,24 @@ export type Server = {
   rtmp_port: number;
   is_main: boolean;
   status: string;
+  cpu_percent: number;
+  load_avg: number;
+  mem_percent: number;
+  net_mbps: number;
+  active_streams: number;
+  active_clients: number;
+  agent_version: string;
+  max_streams: number;
+  weight: number;
+  last_heartbeat_at?: string;
+};
+
+export type ServerTestResult = {
+  server_id: number;
+  status: string;
+  reachable: boolean;
+  tcp_reachable: boolean;
+  heartbeat_age_seconds: number | null;
   last_heartbeat_at?: string;
 };
 
@@ -257,4 +282,112 @@ export type ActiveSession = {
   container: string;
   started_at: string;
   last_seen_at: string;
+};
+
+export type TranscodingProfile = {
+  id: number;
+  name: string;
+  video_codec: string;
+  audio_codec: string;
+  video_bitrate_kbps: number;
+  audio_bitrate_kbps: number;
+  width: number;
+  height: number;
+  preset: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type MAGDevice = {
+  id: number;
+  subscriber_id: number;
+  subscriber_username?: string;
+  mac: string;
+  model: string;
+  firmware: string;
+  status: "active" | "disabled";
+  last_seen_at?: string;
+  last_ip: string;
+  last_ua: string;
+  token_expires_at?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EnigmaDevice = {
+  id: number;
+  subscriber_id: number;
+  subscriber_username?: string;
+  device_key: string;
+  name: string;
+  status: "active" | "disabled";
+  last_seen_at?: string;
+  last_ip: string;
+  last_ua: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BlockedEntity = {
+  id: number;
+  kind: "ip" | "ua";
+  pattern: string;
+  reason: string;
+  expires_at?: string;
+  created_at: string;
+};
+
+export type SecurityEvent = {
+  id: number;
+  subscriber_id?: number;
+  username?: string;
+  kind: string;
+  client_ip: string;
+  user_agent: string;
+  country: string;
+  isp: string;
+  stream_id?: number;
+  detail: string;
+  created_at: string;
+};
+
+export type SecuritySummary = {
+  events_by_kind: Record<string, number>;
+  last_24h: Record<string, number>;
+  blocked_total: number;
+  blocked_ip: number;
+  blocked_ua: number;
+  anti_share: { enabled: boolean; max_ips: number; hits_total: number };
+  flood: { limit_per_minute: number; blocks_total: number };
+  auth_failures_total: number;
+};
+
+export type HealthInstance = {
+  id: number;
+  stream_id: number;
+  stream_name: string;
+  server_id: number;
+  server_name: string;
+  status: string;
+  pid?: number;
+  last_error?: string;
+  restart_count: number;
+  bitrate_kbps: number;
+  started_at?: string;
+  last_heartbeat_at?: string;
+  updated_at: string;
+};
+
+export type HealthResponse = {
+  version: string;
+  generated_at: string;
+  uptime_seconds: number;
+  servers: Server[];
+  servers_total: number;
+  servers_online: number;
+  streams: { live: number; live_enabled: number; vod: number; series: number };
+  instances: HealthInstance[];
+  instance_counts: Record<string, number>;
+  active_sessions: number;
+  security: SecuritySummary;
 };

@@ -48,18 +48,24 @@
 الامتدادات المدعومة: `ts`, `m3u8`, `rtmp` (وما تحدده `access_output`/`output_formats`).
 يجب اختبار/extend بـ `HEAD`/`GET` مع Range إن لزم.
 
-### 1.6 Stalker / MAG (`portal.php`)
-- Handshake: `type=stb&action=handshake&token=&JsHttpRequest=1-xml`
-- `action=get_profile`, `action=get_account_info`
-- ITV: `action=get_genres`, `action=get_all_channels`, `action=get_ordered_list`, `action=create_link`
-- VOD/Series: `action=get_vod_categories`, `action=get_vod_list`, `action=get_series_*`
-- EPG: `action=get_epg_info`, `action=get_short_epg`
-- Watchdog: `action=do_watchdog`
-- الحقول الدقيقة تُستخرج من `portal.php` القديم وتُغطّى باختبارات توافق.
+### 1.6 Stalker / MAG (`portal.php`) — منفّذ في المرحلة 3
+- MAC يُقرأ من Query (`mac`) أو الترويسات (`X-MAC`/`X-Mag-Mac`/`X-Stb-Mac`) أو الكوكيز، ويُطبَّع (12 خانتين hex أو `AA:BB:CC:DD:EE:FF`). يجب أن يكون الجهاز مسجّلاً في `mag_devices` وحالته `active` ومشتركه نشطاً وغير منتهٍ.
+- Handshake (`action=handshake` أو `type=stb&action=handshake`): يعيد `{token, random}` (أو `{js:{...}}` عند `JsHttpRequest=1-xml`)؛ يُخزَّن تجزئة التوكن في `mag_devices.token_hash` لمدة 24 ساعة.
+- بقية الأفعال تتطلب التوكن عبر Query `token` أو `X-Token` أو `Authorization: Bearer` أو كوكي `token`، وإلا 401.
+- الأفعال: `get_profile`, `get_account_info`, `get_genres`, `get_all_channels`, `get_ordered_list`, `create_link`, `get_vod_categories`, `get_vod_list`, `get_series_categories`, `get_series`, `get_seasons`, `get_series_streams`, `get_short_epg`, `get_epg_info`, `do_watchdog`.
+- `create_link` يعيد رابط HLS باستخدام `play_token` للمشترك (`/live/<user>/<play_token>/<id>.m3u8`)، وهو مقبول في مسارات التشغيل إلى جانب كلمة المرور.
 
-### 1.7 Enigma2 (`enigma2.php`)
-- نقاط النهاية: `get_live_categories`, `get_live_streams`, `get_vod_categories`, `get_vod_streams`, `get_series_categories`, `get_series`, `get_seasons`, `get_series_streams` + بيانات الجهاز.
-- ملفات القنوات/الباقات بصيغة E2 عند الحاجة.
+### 1.7 Enigma2 (`enigma2.php`) — منفّذ في المرحلة 3
+- مصادقة عبر `username`/`password` في Query أو HTTP Basic. عند تمرير `device_key`/`serial`/`mac`/`device` أو ترويسة `X-Device-Key` لجهاز مسجّل: الجهاز المعطّل يُرفض بـ 403 ويُحدَّث `last_seen` للنشط.
+- الأفعال (XML `<items><channel>...</channel></items>` أو `<items/>`): `get_live_categories`, `get_live_streams`, `get_vod_categories`, `get_vod_streams`, `get_series_categories`, `get_series`, `get_seasons`, `get_series_streams`.
+- روابط البث تستخدم `stream_source`/`stream_url` بصيغة `/live/...ts` و`/movie/...` و`/series/...`.
+
+### 1.8 Timeshift / TV Archive
+- `GET/HEAD /timeshift/<user>/<pass>/<duration>/<id>.m3u8` و`/timeshift/<user>/<pass>/<duration>/<id>/<segment>`.
+- يتطلب أن تكون القناة `tv_archive=1` ومسموحة للمشترك؛ يُعيد 503 إن لم يكن أرشيف FFmpeg جاهزاً بعد.
+
+### 1.9 مراقبة
+- `GET /metrics` (Prometheus، بلا مصادقة لكنه محجوب على edge): `xtream_build_info`, `xtream_servers_total/online`, `xtream_server_*`, `xtream_streams_*`, `xtream_stream_instances`, `xtream_stream_restarts_total`, `xtream_active_sessions`, `xtream_subscribers_*`, `xtream_auth_failures_total`, `xtream_anti_share_hits_total`, `xtream_flood_blocks_total`, `xtream_security_events_total`.
 
 ## 2. واجهة الإدارة الجديدة `/api/v1`
 
@@ -104,14 +110,36 @@
 - كل كتابة حسّاسة تُسجَّل في `audit_logs`.
 
 ### 2.4 نقاط داخلية
+كل مسارات `/internal/*` و`/stream-auth/*` تتطلب `X-Internal-Token` مطابقاً لـ `INTERNAL_TOKEN` (أو `?internal_token=` لمسارات `/stream-auth/*` فقط لأن nginx-rtmp لا يستطيع إرسال ترويسات). وedge يحجب هذه المسارات و`/metrics` بـ 404.
+
 | المسار | المتصل | الوصف |
 |---|---|---|
-| `POST /internal/streamd/heartbeat` | streamd | تسجيل حالة السيرفر/العمليات |
+| `GET /internal/streamd/desired` | streamd | القنوات المطلوبة للسيرفر (`?server_id=` أو `X-Server-Id`، والافتراضي السيرفر الرئيسي) مع بروفايل الترميز وخصائص on-demand/archive |
+| `POST /internal/streamd/heartbeat` | streamd | تسجيل حالة السيرفر (تليمتري) والعمليات/الجلسات |
 | `POST /internal/streamd/events` | streamd | أحداث بدء/توقف/خطأ |
-| `POST /stream-auth/play` | nginx/rtmp | تحقق من صلاحية المستخدم والحد الأقصى للاتصالات |
-| `POST /stream-auth/publish` | rtmp | التحقق من مصدر البث |
+| `POST /stream-auth/play` | nginx/rtmp | تحقق من صلاحية المستخدم/التوكن والحد الأقصى للاتصالات والحظر؛ يعيد `play_url` |
+| `POST /stream-auth/publish` | rtmp | التحقق من `token` مطابق لإعداد `rtmp.publish_token` |
 | `GET /healthz` / `GET /readyz` | compose/k8s | صحة الخدمة |
 | `GET /metrics` | Prometheus | مقاييس التشغيل |
+
+### 2.5 إضافات المرحلة 3 الإدارية
+| Method | المسار | الصلاحية | الوصف |
+|---|---|---|---|
+| GET | `/api/v1/servers/{id}` | `servers.read` | تفاصيل سيرفر مع التليمتري وآخر heartbeat |
+| POST | `/api/v1/servers/{id}/test` | `servers.read` | فحص حداثة الـ heartbeat + محاولة TCP على `host:http_port` |
+| GET/POST | `/api/v1/transcoding` | `settings.read` / `settings.write` | قائمة/إنشاء بروفايلات الترميز |
+| PUT/DELETE | `/api/v1/transcoding/{id}` | `settings.write` | تعديل/حذف بروفايل |
+| GET/POST | `/api/v1/mag` | `devices.read` / `devices.write` | أجهزة MAG |
+| PUT/DELETE | `/api/v1/mag/{id}` | `devices.write` | تعديل (بما فيه `reset_token: true` أو تعطيل يمسح التوكن)/حذف |
+| GET/POST | `/api/v1/enigma` | `devices.read` / `devices.write` | أجهزة Enigma2 |
+| PUT/DELETE | `/api/v1/enigma/{id}` | `devices.write` | تعديل/حذف |
+| GET/POST | `/api/v1/security/blocked` | `security.read` / `security.write` | حظر IP أو UA (نطاق حتى 512 خانة، UA يدعم `%`، وصلاحية اختيارية) |
+| DELETE | `/api/v1/security/blocked/{id}` | `security.write` | إلغاء حظر |
+| GET | `/api/v1/security/events` | `security.read` | أحداث أمنية (`limit` حتى 500، `kind`) |
+| GET | `/api/v1/security/summary` | `security.read` | ملخص الأحداث/الحظر/مكافحة المشاركة/Flood |
+| GET | `/api/v1/health` | `dashboard.read` | لوحة الصحة: السيرفرات، عدّادات القنوات، العمليات، الجلسات، الملخص الأمني |
+
+إعدادات `settings` المرتبطة: `security.anti_share_enabled` (true)، `security.anti_share_max_ips` (2)، `security.flood_limit_per_minute` (0 = معطّل)، `security.block_message`، `rtmp.publish_token` (فارغ = رفض النشر).
 
 ## 3. مصادقة العملاء والتوافق
 

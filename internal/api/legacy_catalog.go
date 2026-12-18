@@ -75,7 +75,8 @@ func (s *Server) liveStreams(ctx context.Context, sub *subscriberAuth, categoryI
 	}
 	query := `
 SELECT st.id, st.name, COALESCE(st.logo_url, ''), COALESCE(st.epg_channel_id, ''),
-       COALESCE(st.category_id, 0), st.created_at, COALESCE(c.sort_order, 0)
+       COALESCE(st.category_id, 0), st.created_at, COALESCE(c.sort_order, 0),
+       COALESCE(st.tv_archive, 0), COALESCE(st.tv_archive_duration, 0)
 FROM streams st
 LEFT JOIN categories c ON c.id = st.category_id
 WHERE st.type = 'live' AND st.enabled = 1`
@@ -110,9 +111,15 @@ WHERE st.type = 'live' AND st.enabled = 1`
 			name, logo, epg   string
 			added             time.Time
 			sortOrder         int
+			tvArchive         bool
+			tvArchiveDays     int
 		)
-		if err := rows.Scan(&id, &name, &logo, &epg, &categoryIDVal, &added, &sortOrder); err != nil {
+		if err := rows.Scan(&id, &name, &logo, &epg, &categoryIDVal, &added, &sortOrder, &tvArchive, &tvArchiveDays); err != nil {
 			return nil, err
+		}
+		tvArchiveInt := 0
+		if tvArchive {
+			tvArchiveInt = 1
 		}
 		num++
 		out = append(out, map[string]any{
@@ -125,9 +132,9 @@ WHERE st.type = 'live' AND st.enabled = 1`
 			"added":               strconv.FormatInt(added.Unix(), 10),
 			"category_id":         strconv.FormatInt(categoryIDVal, 10),
 			"custom_sid":          "",
-			"tv_archive":          0,
+			"tv_archive":          tvArchiveInt,
 			"direct_source":       "",
-			"tv_archive_duration": 0,
+			"tv_archive_duration": tvArchiveDays,
 		})
 	}
 	return out, rows.Err()

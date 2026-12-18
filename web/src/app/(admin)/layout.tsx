@@ -20,6 +20,11 @@ const nav = [
   { href: "/tickets", label: "تذاكر الدعم", icon: "✉", perm: "tickets.read" },
   { href: "/roles", label: "الأدوار والصلاحيات", icon: "⚿", perm: "roles.read" },
   { href: "/servers", label: "السيرفرات", icon: "⚙", perm: "servers.read" },
+  { href: "/transcoding", label: "ملفات التحويل", icon: "⛭", perm: "settings.read" },
+  { href: "/mag", label: "أجهزة MAG", icon: "▭", perm: "devices.read" },
+  { href: "/enigma", label: "أجهزة Enigma2", icon: "◎", perm: "devices.read" },
+  { href: "/security", label: "الأمان والحظر", icon: "⛨", perm: "security.read" },
+  { href: "/health", label: "صحة النظام", icon: "♥", perm: "dashboard.read" },
   { href: "/sessions", label: "الجلسات النشطة", icon: "◎", perm: "dashboard.read" },
 ];
 

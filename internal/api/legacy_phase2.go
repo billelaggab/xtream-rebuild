@@ -390,9 +390,13 @@ func (s *Server) writeEPGListings(w http.ResponseWriter, r *http.Request, sub *s
 }
 
 func (s *Server) handlePanelAPI(w http.ResponseWriter, r *http.Request) {
+	if !s.screenLegacyRequest(w, r) {
+		return
+	}
 	creds := legacyCredentials(r)
 	sub, err := s.subscriberFromRequest(r, creds)
 	if err != nil {
+		s.authFailures.Add(1)
 		status := "Invalid"
 		if errors.Is(err, errSubscriberExpired) {
 			status = "Expired"
@@ -553,8 +557,12 @@ func (s *Server) handlePanelAPI(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 func (s *Server) handleMoviePlay(w http.ResponseWriter, r *http.Request) {
-	sub, err := s.authenticateSubscriber(r.Context(), r.PathValue("username"), r.PathValue("password"))
+	if !s.screenLegacyRequest(w, r) {
+		return
+	}
+	sub, err := s.subscriberFromStreamCreds(r.Context(), r.PathValue("username"), r.PathValue("password"))
 	if err != nil {
+		s.authFailures.Add(1)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -582,8 +590,12 @@ func (s *Server) handleMoviePlay(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSeriesPlay(w http.ResponseWriter, r *http.Request) {
-	sub, err := s.authenticateSubscriber(r.Context(), r.PathValue("username"), r.PathValue("password"))
+	if !s.screenLegacyRequest(w, r) {
+		return
+	}
+	sub, err := s.subscriberFromStreamCreds(r.Context(), r.PathValue("username"), r.PathValue("password"))
 	if err != nil {
+		s.authFailures.Add(1)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -638,9 +650,13 @@ func xmltvTime(t time.Time) string {
 }
 
 func (s *Server) handleXMLTV(w http.ResponseWriter, r *http.Request) {
+	if !s.screenLegacyRequest(w, r) {
+		return
+	}
 	creds := legacyCredentials(r)
 	sub, err := s.subscriberFromRequest(r, creds)
 	if err != nil {
+		s.authFailures.Add(1)
 		http.Error(w, "Invalid username or password", http.StatusUnauthorized)
 		return
 	}

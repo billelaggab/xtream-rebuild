@@ -93,14 +93,17 @@ ORDER BY sa.last_seen_at DESC LIMIT 200`)
 const serverSelect = `
 SELECT id, name, host, http_port, https_port, rtmp_port, is_main,
        CASE WHEN last_heartbeat_at IS NOT NULL AND last_heartbeat_at > UTC_TIMESTAMP(6) - INTERVAL 15 SECOND
-            THEN 'online' ELSE 'offline' END AS effective_status,
-       last_heartbeat_at, created_at, updated_at
+            THEN 'online' WHEN last_heartbeat_at IS NULL THEN status ELSE 'offline' END AS effective_status,
+       cpu_percent, load_avg, mem_percent, net_mbps, active_streams, active_clients,
+       agent_version, max_streams, weight, last_heartbeat_at, created_at, updated_at
 FROM servers`
 
 func scanServer(sc interface{ Scan(...any) error }) (domain.Server, error) {
 	var srv domain.Server
 	err := sc.Scan(&srv.ID, &srv.Name, &srv.Host, &srv.HTTPPort, &srv.HTTPSPort, &srv.RTMPPort,
-		&srv.IsMain, &srv.Status, &srv.LastHeartbeatAt, &srv.CreatedAt, &srv.UpdatedAt)
+		&srv.IsMain, &srv.Status, &srv.CPUPercent, &srv.LoadAvg, &srv.MemPercent, &srv.NetMbps,
+		&srv.ActiveStreams, &srv.ActiveClients, &srv.AgentVersion, &srv.MaxStreams, &srv.Weight,
+		&srv.LastHeartbeatAt, &srv.CreatedAt, &srv.UpdatedAt)
 	return srv, err
 }
 
@@ -193,12 +196,14 @@ VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
 }
 
 type serverUpdateReq struct {
-	Name      *string `json:"name"`
-	Host      *string `json:"host"`
-	HTTPPort  *int    `json:"http_port"`
-	HTTPSPort *int    `json:"https_port"`
-	RTMPPort  *int    `json:"rtmp_port"`
-	IsMain    *bool   `json:"is_main"`
+	Name       *string `json:"name"`
+	Host       *string `json:"host"`
+	HTTPPort   *int    `json:"http_port"`
+	HTTPSPort  *int    `json:"https_port"`
+	RTMPPort   *int    `json:"rtmp_port"`
+	IsMain     *bool   `json:"is_main"`
+	MaxStreams *int    `json:"max_streams"`
+	Weight     *int    `json:"weight"`
 }
 
 func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
@@ -239,6 +244,20 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 	if req.IsMain != nil {
 		existing.IsMain = *req.IsMain
 	}
+	if req.MaxStreams != nil {
+		if *req.MaxStreams < 0 {
+			writeError(w, http.StatusUnprocessableEntity, "validation_error", "max_streams cannot be negative")
+			return
+		}
+		existing.MaxStreams = *req.MaxStreams
+	}
+	if req.Weight != nil {
+		if *req.Weight < 1 || *req.Weight > 100 {
+			writeError(w, http.StatusUnprocessableEntity, "validation_error", "weight must be between 1 and 100")
+			return
+		}
+		existing.Weight = *req.Weight
+	}
 	if existing.Name == "" || existing.Host == "" {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "name and host are required")
 		return
@@ -257,8 +276,9 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := tx.ExecContext(r.Context(), `
-UPDATE servers SET name = ?, host = ?, http_port = ?, https_port = ?, rtmp_port = ?, is_main = ? WHERE id = ?`,
-		existing.Name, existing.Host, existing.HTTPPort, existing.HTTPSPort, existing.RTMPPort, existing.IsMain, id); err != nil {
+UPDATE servers SET name = ?, host = ?, http_port = ?, https_port = ?, rtmp_port = ?, is_main = ?, max_streams = ?, weight = ? WHERE id = ?`,
+		existing.Name, existing.Host, existing.HTTPPort, existing.HTTPSPort, existing.RTMPPort, existing.IsMain,
+		existing.MaxStreams, existing.Weight, id); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "could not update server")
 		return
 	}
@@ -479,9 +499,13 @@ func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 const streamSelect = `
 SELECT st.id, st.name, st.type, st.category_id, c.name, st.source_url, st.logo_url,
        st.epg_channel_id, st.enabled, COALESCE(si.status, 'stopped'), si.pid, si.last_error,
-       st.created_at, st.updated_at
+       st.created_at, st.updated_at,
+       st.server_id, srv.name, st.transcode_profile_id, tp.name,
+       st.on_demand, st.tv_archive, st.tv_archive_duration
 FROM streams st
 LEFT JOIN categories c ON c.id = st.category_id
+LEFT JOIN servers srv ON srv.id = st.server_id
+LEFT JOIN transcoding_profiles tp ON tp.id = st.transcode_profile_id
 LEFT JOIN stream_instances si ON si.id = (
   SELECT x.id FROM stream_instances x WHERE x.stream_id = st.id ORDER BY x.updated_at DESC, x.id DESC LIMIT 1
 )`
@@ -490,7 +514,9 @@ func scanStream(sc interface{ Scan(...any) error }) (domain.Stream, error) {
 	var st domain.Stream
 	err := sc.Scan(&st.ID, &st.Name, &st.Type, &st.CategoryID, &st.CategoryName, &st.SourceURL,
 		&st.LogoURL, &st.EpgChannelID, &st.Enabled, &st.Status, &st.PID, &st.LastError,
-		&st.CreatedAt, &st.UpdatedAt)
+		&st.CreatedAt, &st.UpdatedAt,
+		&st.ServerID, &st.ServerName, &st.TranscodeProfile, &st.TranscodeName,
+		&st.OnDemand, &st.TVArchive, &st.TVArchiveDays)
 	return st, err
 }
 
@@ -545,13 +571,34 @@ func (s *Server) handleGetStream(w http.ResponseWriter, r *http.Request) {
 }
 
 type streamReq struct {
-	Name         string  `json:"name"`
-	Type         string  `json:"type"`
-	CategoryID   *int64  `json:"category_id"`
-	SourceURL    string  `json:"source_url"`
-	LogoURL      *string `json:"logo_url"`
-	EpgChannelID *string `json:"epg_channel_id"`
-	Enabled      *bool   `json:"enabled"`
+	Name               string  `json:"name"`
+	Type               string  `json:"type"`
+	CategoryID         *int64  `json:"category_id"`
+	SourceURL          string  `json:"source_url"`
+	LogoURL            *string `json:"logo_url"`
+	EpgChannelID       *string `json:"epg_channel_id"`
+	Enabled            *bool   `json:"enabled"`
+	ServerID           *int64  `json:"server_id"`
+	TranscodeProfileID *int64  `json:"transcode_profile_id"`
+	OnDemand           bool    `json:"on_demand"`
+	TVArchive          bool    `json:"tv_archive"`
+	TVArchiveDuration  int     `json:"tv_archive_duration"`
+}
+
+func (s *Server) validateStreamRefs(ctx context.Context, serverID, profileID *int64) bool {
+	if serverID != nil && *serverID > 0 {
+		var exists int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM servers WHERE id = ?`, *serverID).Scan(&exists); err != nil || exists == 0 {
+			return false
+		}
+	}
+	if profileID != nil && *profileID > 0 {
+		var exists int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM transcoding_profiles WHERE id = ?`, *profileID).Scan(&exists); err != nil || exists == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) validateStreamCategory(ctx context.Context, categoryID *int64) bool {
@@ -581,14 +628,26 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "category not found")
 		return
 	}
+	if !s.validateStreamRefs(r.Context(), req.ServerID, req.TranscodeProfileID) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "server or transcoding profile not found")
+		return
+	}
+	if req.TVArchive && req.TVArchiveDuration <= 0 {
+		req.TVArchiveDuration = 1
+	}
+	if req.TVArchiveDuration < 0 || req.TVArchiveDuration > 30 {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "tv_archive_duration must be between 0 and 30 days")
+		return
+	}
 	enabled := false
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
 	res, err := s.db.ExecContext(r.Context(), `
-INSERT INTO streams (name, type, category_id, source_url, logo_url, epg_channel_id, enabled)
-VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		req.Name, req.Type, req.CategoryID, req.SourceURL, req.LogoURL, req.EpgChannelID, enabled)
+INSERT INTO streams (name, type, category_id, server_id, transcode_profile_id, on_demand, tv_archive, tv_archive_duration, source_url, logo_url, epg_channel_id, enabled)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		req.Name, req.Type, req.CategoryID, req.ServerID, req.TranscodeProfileID, req.OnDemand, req.TVArchive, req.TVArchiveDuration,
+		req.SourceURL, req.LogoURL, req.EpgChannelID, enabled)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "could not create stream")
 		return
@@ -604,13 +663,20 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 }
 
 type streamUpdateReq struct {
-	Name         *string `json:"name"`
-	Type         *string `json:"type"`
-	CategoryID   *int64  `json:"category_id"`
-	SourceURL    *string `json:"source_url"`
-	LogoURL      *string `json:"logo_url"`
-	EpgChannelID *string `json:"epg_channel_id"`
-	Enabled      *bool   `json:"enabled"`
+	Name               *string `json:"name"`
+	Type               *string `json:"type"`
+	CategoryID         *int64  `json:"category_id"`
+	SourceURL          *string `json:"source_url"`
+	LogoURL            *string `json:"logo_url"`
+	EpgChannelID       *string `json:"epg_channel_id"`
+	Enabled            *bool   `json:"enabled"`
+	ServerID           *int64  `json:"server_id"`
+	ClearServer        bool    `json:"clear_server"`
+	TranscodeProfileID *int64  `json:"transcode_profile_id"`
+	ClearProfile       bool    `json:"clear_profile"`
+	OnDemand           *bool   `json:"on_demand"`
+	TVArchive          *bool   `json:"tv_archive"`
+	TVArchiveDuration  *int    `json:"tv_archive_duration"`
 }
 
 func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
@@ -654,6 +720,32 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 	if req.CategoryID != nil {
 		existing.CategoryID = req.CategoryID
 	}
+	if req.ClearServer {
+		existing.ServerID = nil
+	} else if req.ServerID != nil {
+		existing.ServerID = req.ServerID
+	}
+	if req.ClearProfile {
+		existing.TranscodeProfile = nil
+	} else if req.TranscodeProfileID != nil {
+		existing.TranscodeProfile = req.TranscodeProfileID
+	}
+	if req.OnDemand != nil {
+		existing.OnDemand = *req.OnDemand
+	}
+	if req.TVArchive != nil {
+		existing.TVArchive = *req.TVArchive
+	}
+	if req.TVArchiveDuration != nil {
+		existing.TVArchiveDays = *req.TVArchiveDuration
+	}
+	if existing.TVArchive && existing.TVArchiveDays <= 0 {
+		existing.TVArchiveDays = 1
+	}
+	if existing.TVArchiveDays < 0 || existing.TVArchiveDays > 30 {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "tv_archive_duration must be between 0 and 30 days")
+		return
+	}
 	if existing.Name == "" || existing.SourceURL == "" || !validContentTypes[existing.Type] {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "name, source_url and valid type are required")
 		return
@@ -662,10 +754,16 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "category not found")
 		return
 	}
+	if !s.validateStreamRefs(r.Context(), existing.ServerID, existing.TranscodeProfile) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "server or transcoding profile not found")
+		return
+	}
 	if _, err := s.db.ExecContext(r.Context(), `
-UPDATE streams SET name = ?, type = ?, category_id = ?, source_url = ?, logo_url = ?, epg_channel_id = ?, enabled = ?
+UPDATE streams SET name = ?, type = ?, category_id = ?, server_id = ?, transcode_profile_id = ?,
+  on_demand = ?, tv_archive = ?, tv_archive_duration = ?, source_url = ?, logo_url = ?, epg_channel_id = ?, enabled = ?
 WHERE id = ?`,
-		existing.Name, existing.Type, existing.CategoryID, existing.SourceURL, existing.LogoURL,
+		existing.Name, existing.Type, existing.CategoryID, existing.ServerID, existing.TranscodeProfile,
+		existing.OnDemand, existing.TVArchive, existing.TVArchiveDays, existing.SourceURL, existing.LogoURL,
 		existing.EpgChannelID, existing.Enabled, id); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "could not update stream")
 		return

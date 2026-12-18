@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,12 +31,24 @@ type config struct {
 	FFmpegBin         string
 	PollInterval      time.Duration
 	HeartbeatInterval time.Duration
+	OnDemandIdle      time.Duration
+	MaxStreams        int
+	ServerID          int64
 	Version           string
 }
 
 func env(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
+			return n
+		}
 	}
 	return fallback
 }
@@ -49,6 +62,15 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
+func envInt64(key string, fallback int64) int64 {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return fallback
+}
+
 func loadConfig() config {
 	return config{
 		APIURL:            strings.TrimRight(env("API_URL", "http://api:8080"), "/"),
@@ -57,7 +79,10 @@ func loadConfig() config {
 		FFmpegBin:         env("FFMPEG_BIN", "ffmpeg"),
 		PollInterval:      envDuration("POLL_INTERVAL", 2*time.Second),
 		HeartbeatInterval: envDuration("HEARTBEAT_INTERVAL", 10*time.Second),
-		Version:           "0.1.0",
+		OnDemandIdle:      envDuration("ON_DEMAND_IDLE_TIMEOUT", 30*time.Second),
+		MaxStreams:        envInt("MAX_STREAMS", 0),
+		ServerID:          envInt64("SERVER_ID", 0),
+		Version:           "0.3.0",
 	}
 }
 
@@ -65,10 +90,28 @@ func loadConfig() config {
 // Control-plane client
 // ---------------------------------------------------------------------------
 
+type desiredTranscodeProfile struct {
+	ID               int64  `json:"id"`
+	Name             string `json:"name"`
+	VideoCodec       string `json:"video_codec"`
+	AudioCodec       string `json:"audio_codec"`
+	VideoBitrateKbps int    `json:"video_bitrate_kbps"`
+	AudioBitrateKbps int    `json:"audio_bitrate_kbps"`
+	Width            int    `json:"width"`
+	Height           int    `json:"height"`
+	Preset           string `json:"preset"`
+}
+
 type desiredStream struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	SourceURL string `json:"source_url"`
+	ID                 int64                    `json:"id"`
+	Name               string                   `json:"name"`
+	SourceURL          string                   `json:"source_url"`
+	ServerID           int64                    `json:"server_id"`
+	TranscodeProfileID *int64                   `json:"transcode_profile_id,omitempty"`
+	TranscodeProfile   *desiredTranscodeProfile `json:"transcode_profile,omitempty"`
+	OnDemand           bool                     `json:"on_demand"`
+	TVArchive          bool                     `json:"tv_archive"`
+	TVArchiveDuration  int                      `json:"tv_archive_duration"`
 }
 
 type desiredResponse struct {
@@ -77,30 +120,43 @@ type desiredResponse struct {
 }
 
 type heartbeatProcess struct {
-	StreamID  int64      `json:"stream_id"`
-	PID       int        `json:"pid"`
-	Status    string     `json:"status"`
-	LastError *string    `json:"last_error"`
-	StartedAt *time.Time `json:"started_at"`
+	StreamID     int64      `json:"stream_id"`
+	PID          int        `json:"pid"`
+	Status       string     `json:"status"`
+	LastError    *string    `json:"last_error"`
+	StartedAt    *time.Time `json:"started_at"`
+	RestartCount int        `json:"restart_count"`
+	BitrateKbps  int        `json:"bitrate_kbps"`
+	Source       string     `json:"source"`
 }
 
 type heartbeatRequest struct {
-	ServerID  int64              `json:"server_id"`
-	Version   string             `json:"version"`
-	Processes []heartbeatProcess `json:"processes"`
+	ServerID      int64              `json:"server_id"`
+	Version       string             `json:"version"`
+	Processes     []heartbeatProcess `json:"processes"`
+	CPUPercent    float64            `json:"cpu_percent"`
+	LoadAvg       float64            `json:"load_avg"`
+	MemPercent    float64            `json:"mem_percent"`
+	NetMbps       float64            `json:"net_mbps"`
+	ActiveStreams int                `json:"active_streams"`
+	ActiveClients int                `json:"active_clients"`
+	AgentVersion  string             `json:"agent_version"`
+	MaxStreams    int                `json:"max_streams"`
 }
 
 type apiClient struct {
-	baseURL string
-	token   string
-	http    *http.Client
+	baseURL  string
+	token    string
+	serverID int64
+	http     *http.Client
 }
 
-func newAPIClient(baseURL, token string) *apiClient {
+func newAPIClient(baseURL, token string, serverID int64) *apiClient {
 	return &apiClient{
-		baseURL: baseURL,
-		token:   token,
-		http:    &http.Client{Timeout: 10 * time.Second},
+		baseURL:  baseURL,
+		token:    token,
+		serverID: serverID,
+		http:     &http.Client{Timeout: 10 * time.Second},
 	}
 }
 
@@ -118,6 +174,9 @@ func (c *apiClient) doJSON(ctx context.Context, method, path string, body any, d
 		return err
 	}
 	req.Header.Set("X-Internal-Token", c.token)
+	if c.serverID > 0 {
+		req.Header.Set("X-Server-Id", strconv.FormatInt(c.serverID, 10))
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -136,9 +195,16 @@ func (c *apiClient) doJSON(ctx context.Context, method, path string, body any, d
 	return nil
 }
 
+func (c *apiClient) desiredPath() string {
+	if c.serverID > 0 {
+		return "/internal/streamd/desired?server_id=" + strconv.FormatInt(c.serverID, 10)
+	}
+	return "/internal/streamd/desired"
+}
+
 func (c *apiClient) desired(ctx context.Context) (desiredResponse, error) {
 	var out desiredResponse
-	err := c.doJSON(ctx, http.MethodGet, "/internal/streamd/desired", nil, &out)
+	err := c.doJSON(ctx, http.MethodGet, c.desiredPath(), nil, &out)
 	return out, err
 }
 
@@ -180,7 +246,7 @@ func (b *tailBuffer) String() string {
 type processInfo struct {
 	streamID  int64
 	name      string
-	source    string
+	desired   desiredStream
 	cmd       *exec.Cmd
 	pid       int
 	status    string
@@ -205,41 +271,108 @@ func isLiveSource(source string) bool {
 	return false
 }
 
-func ffmpegArgs(streamID int64, source, hlsDir string) ([]string, string, error) {
-	dir := filepath.Join(hlsDir, "live", strconv.FormatInt(streamID, 10))
-	args := []string{"-hide_banner", "-loglevel", "warning", "-nostdin", "-y"}
-	if !isLiveSource(source) {
-		args = append(args, "-re")
+func codecOrDefault(v, def string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return def
 	}
-	args = append(args,
-		"-i", source,
-		"-c", "copy",
+	return v
+}
+
+// transcodeArgs returns the codec options applied to each HLS output.
+// Without a profile the source is copied untouched.
+func transcodeArgs(profile *desiredTranscodeProfile) []string {
+	if profile == nil {
+		return []string{"-c", "copy"}
+	}
+	args := []string{"-c:v", codecOrDefault(profile.VideoCodec, "libx264")}
+	if p := strings.TrimSpace(profile.Preset); p != "" {
+		args = append(args, "-preset", p)
+	}
+	if profile.VideoBitrateKbps > 0 {
+		rate := strconv.Itoa(profile.VideoBitrateKbps) + "k"
+		args = append(args, "-b:v", rate, "-maxrate", rate, "-bufsize", strconv.Itoa(profile.VideoBitrateKbps*2)+"k")
+	}
+	if profile.Width > 0 && profile.Height > 0 {
+		args = append(args, "-vf", fmt.Sprintf("scale=%d:%d", profile.Width, profile.Height))
+	}
+	args = append(args, "-c:a", codecOrDefault(profile.AudioCodec, "aac"))
+	if profile.AudioBitrateKbps > 0 {
+		args = append(args, "-b:a", strconv.Itoa(profile.AudioBitrateKbps)+"k")
+	}
+	return args
+}
+
+func hlsOutputArgs(dir string, listSize int) []string {
+	return []string{
 		"-f", "hls",
 		"-hls_time", "4",
-		"-hls_list_size", "6",
+		"-hls_list_size", strconv.Itoa(listSize),
 		"-hls_flags", "delete_segments+independent_segments+omit_endlist",
 		"-hls_segment_filename", filepath.Join(dir, "seg_%05d.ts"),
 		filepath.Join(dir, "index.m3u8"),
-	)
-	return args, dir, nil
+	}
+}
+
+// ffmpegArgsForStream builds the FFmpeg argv for a desired stream: a live HLS
+// output plus an optional timeshift/archive HLS output for TV Archive.
+func ffmpegArgsForStream(d desiredStream, hlsDir string) ([]string, []string, error) {
+	if strings.TrimSpace(d.SourceURL) == "" {
+		return nil, nil, fmt.Errorf("stream %d has no source_url", d.ID)
+	}
+	liveDir := filepath.Join(hlsDir, "live", strconv.FormatInt(d.ID, 10))
+	args := []string{"-hide_banner", "-loglevel", "warning", "-nostdin", "-y"}
+	if !isLiveSource(d.SourceURL) {
+		args = append(args, "-re")
+	}
+	args = append(args, "-i", d.SourceURL)
+	args = append(args, transcodeArgs(d.TranscodeProfile)...)
+	args = append(args, hlsOutputArgs(liveDir, 6)...)
+	dirs := []string{liveDir}
+
+	if d.TVArchive {
+		days := d.TVArchiveDuration
+		if days <= 0 {
+			days = 1
+		}
+		if days > 30 {
+			days = 30
+		}
+		segments := days * 86400 / 4 // 4s per segment
+		archiveDir := filepath.Join(hlsDir, "timeshift", strconv.FormatInt(d.ID, 10))
+		args = append(args, transcodeArgs(d.TranscodeProfile)...)
+		args = append(args, hlsOutputArgs(archiveDir, segments)...)
+		dirs = append(dirs, archiveDir)
+	}
+	return args, dirs, nil
+}
+
+func ffmpegArgs(streamID int64, source, hlsDir string) ([]string, string, error) {
+	args, dirs, err := ffmpegArgsForStream(desiredStream{ID: streamID, SourceURL: source}, hlsDir)
+	if err != nil {
+		return nil, "", err
+	}
+	return args, dirs[0], nil
 }
 
 func (a *agent) startProcess(p *processInfo) {
-	args, dir, err := ffmpegArgs(p.streamID, p.source, a.cfg.HLSDir)
+	args, dirs, err := ffmpegArgsForStream(p.desired, a.cfg.HLSDir)
 	if err != nil {
 		p.status = "error"
 		p.lastError = err.Error()
 		return
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		p.status = "error"
-		p.lastError = "could not clean hls dir: " + err.Error()
-		return
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		p.status = "error"
-		p.lastError = "could not create hls dir: " + err.Error()
-		return
+	for _, dir := range dirs {
+		if err := os.RemoveAll(dir); err != nil {
+			p.status = "error"
+			p.lastError = "could not clean hls dir: " + err.Error()
+			return
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			p.status = "error"
+			p.lastError = "could not create hls dir: " + err.Error()
+			return
+		}
 	}
 
 	cmd := exec.Command(a.cfg.FFmpegBin, args...)
@@ -325,9 +458,62 @@ func stopProcess(p *processInfo, grace time.Duration) {
 // ---------------------------------------------------------------------------
 
 type agent struct {
-	cfg   config
-	api   *apiClient
-	procs map[int64]*processInfo
+	cfg       config
+	api       *apiClient
+	procs     map[int64]*processInfo
+	desired   map[int64]desiredStream
+	telemetry *telemetryCollector
+}
+
+func sameDesiredConfig(a, b desiredStream) bool {
+	if a.SourceURL != b.SourceURL || a.OnDemand != b.OnDemand ||
+		a.TVArchive != b.TVArchive || a.TVArchiveDuration != b.TVArchiveDuration {
+		return false
+	}
+	return reflect.DeepEqual(a.TranscodeProfile, b.TranscodeProfile)
+}
+
+// demandPath is the marker written by the API when a client requests an
+// on-demand stream. Its mtime is the last time the stream was requested.
+func (a *agent) demandPath(streamID int64) string {
+	return filepath.Join(a.cfg.HLSDir, "demand", "live", strconv.FormatInt(streamID, 10))
+}
+
+func (a *agent) isDemanded(d desiredStream, now time.Time) bool {
+	if !d.OnDemand {
+		return true
+	}
+	info, err := os.Stat(a.demandPath(d.ID))
+	if err != nil {
+		return false
+	}
+	return now.Sub(info.ModTime()) <= a.cfg.OnDemandIdle
+}
+
+// estimateBitrate estimates the current output bitrate from recently written
+// HLS segments (segments are 4 seconds long).
+func estimateBitrate(dir string, now time.Time) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	var bytes int64
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".ts") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if now.Sub(info.ModTime()) <= 8*time.Second {
+			bytes += info.Size()
+		}
+	}
+	if bytes <= 0 {
+		return 0
+	}
+	return int(bytes * 8 / 4 / 1000)
 }
 
 func (a *agent) pollExits(now time.Time) {
@@ -360,40 +546,61 @@ func (a *agent) pollExits(now time.Time) {
 	}
 }
 
+// reapIdle stops on-demand streams whose last client request is older than
+// the configured idle timeout.
+func (a *agent) reapIdle(now time.Time) {
+	for id, p := range a.procs {
+		d, ok := a.desired[id]
+		if ok && a.isDemanded(d, now) {
+			continue
+		}
+		log.Printf("stream %d (%s): stopping idle on-demand stream", id, p.name)
+		stopProcess(p, 5*time.Second)
+		delete(a.procs, id)
+	}
+}
+
 func (a *agent) reconcile(desired []desiredStream) {
+	now := time.Now()
 	wanted := make(map[int64]desiredStream, len(desired))
 	for _, d := range desired {
 		wanted[d.ID] = d
 	}
+	a.desired = wanted
 
-	// Stop processes that are no longer desired.
+	// Stop processes that are no longer desired or whose on-demand demand expired.
 	for id, p := range a.procs {
-		if _, ok := wanted[id]; !ok {
+		d, ok := wanted[id]
+		if !ok || !a.isDemanded(d, now) {
 			stopProcess(p, 5*time.Second)
 			delete(a.procs, id)
 		}
 	}
 
-	now := time.Now()
 	for id, d := range wanted {
+		if !a.isDemanded(d, now) {
+			continue
+		}
 		p, exists := a.procs[id]
 		if !exists {
-			p = &processInfo{streamID: d.ID, name: d.Name, source: d.SourceURL, status: "starting"}
+			p = &processInfo{streamID: d.ID, name: d.Name, desired: d, status: "starting"}
 			a.procs[id] = p
 			a.startProcess(p)
 			continue
 		}
-		if p.name != d.Name {
-			p.name = d.Name
-		}
-		if p.source != d.SourceURL {
-			log.Printf("stream %d (%s): source changed, restarting", id, d.Name)
+		if !sameDesiredConfig(p.desired, d) {
+			log.Printf("stream %d (%s): configuration changed, restarting", id, d.Name)
 			stopProcess(p, 5*time.Second)
-			p.source = d.SourceURL
+			p.desired = d
+			p.name = d.Name
 			p.restarts = 0
 			p.nextStart = time.Time{}
 			a.startProcess(p)
 			continue
+		}
+		p.desired = d
+		if p.name != d.Name {
+			p.name = d.Name
 		}
 		if p.exited == nil && p.status == "error" && !p.nextStart.IsZero() && now.After(p.nextStart) {
 			a.startProcess(p)
@@ -402,8 +609,19 @@ func (a *agent) reconcile(desired []desiredStream) {
 }
 
 func (a *agent) heartbeatPayload(serverID int64) heartbeatRequest {
-	req := heartbeatRequest{ServerID: serverID, Version: a.cfg.Version, Processes: make([]heartbeatProcess, 0, len(a.procs))}
+	now := time.Now()
+	req := heartbeatRequest{
+		ServerID:     serverID,
+		Version:      a.cfg.Version,
+		AgentVersion: a.cfg.Version,
+		Processes:    make([]heartbeatProcess, 0, len(a.procs)),
+		MaxStreams:   a.cfg.MaxStreams,
+	}
 	for _, p := range a.procs {
+		status := p.status
+		if status == "stopped" {
+			continue
+		}
 		var lastErr *string
 		if p.lastError != "" {
 			msg := p.lastError
@@ -414,23 +632,40 @@ func (a *agent) heartbeatPayload(serverID int64) heartbeatRequest {
 			t := p.startedAt
 			startedAt = &t
 		}
-		status := p.status
-		if status == "stopped" {
-			continue
+		bitrate := 0
+		if status == "running" {
+			req.ActiveStreams++
+			bitrate = estimateBitrate(filepath.Join(a.cfg.HLSDir, "live", strconv.FormatInt(p.streamID, 10)), now)
 		}
 		req.Processes = append(req.Processes, heartbeatProcess{
-			StreamID:  p.streamID,
-			PID:       p.pid,
-			Status:    status,
-			LastError: lastErr,
-			StartedAt: startedAt,
+			StreamID:     p.streamID,
+			PID:          p.pid,
+			Status:       status,
+			LastError:    lastErr,
+			StartedAt:    startedAt,
+			RestartCount: p.restarts,
+			BitrateKbps:  bitrate,
+			Source:       p.desired.SourceURL,
 		})
+	}
+	// There is no per-client connection counter inside streamd; active
+	// streams are used as the client estimate reported to the control plane.
+	req.ActiveClients = req.ActiveStreams
+	if a.telemetry != nil {
+		t := a.telemetry.sample(now)
+		req.CPUPercent = t.CPUPercent
+		req.LoadAvg = t.LoadAvg
+		req.MemPercent = t.MemPercent
+		req.NetMbps = t.NetMbps
+		if req.MaxStreams == 0 {
+			req.MaxStreams = t.MaxStreams
+		}
 	}
 	return req
 }
 
 func (a *agent) run(ctx context.Context) {
-	var serverID int64
+	serverID := a.cfg.ServerID
 	pollTicker := time.NewTicker(a.cfg.PollInterval)
 	defer pollTicker.Stop()
 	hbTicker := time.NewTicker(a.cfg.HeartbeatInterval)
@@ -487,14 +722,13 @@ func (a *agent) run(ctx context.Context) {
 			}
 			return
 		case <-fineTicker.C:
-			a.pollExits(time.Now())
+			now := time.Now()
+			a.pollExits(now)
+			a.reapIdle(now)
 			// Retry errored streams on schedule without waiting for a poll.
-			if len(a.procs) > 0 {
-				for id, p := range a.procs {
-					if p.exited == nil && p.status == "error" && !p.nextStart.IsZero() && time.Now().After(p.nextStart) {
-						a.startProcess(p)
-						_ = id
-					}
+			for _, p := range a.procs {
+				if p.exited == nil && p.status == "error" && !p.nextStart.IsZero() && time.Now().After(p.nextStart) {
+					a.startProcess(p)
 				}
 			}
 		case <-pollTicker.C:
@@ -511,17 +745,25 @@ func main() {
 	if _, err := exec.LookPath(cfg.FFmpegBin); err != nil {
 		log.Fatalf("ffmpeg binary %q not found in PATH: %v", cfg.FFmpegBin, err)
 	}
-	if err := os.MkdirAll(filepath.Join(cfg.HLSDir, "live"), 0o755); err != nil {
-		log.Fatalf("could not create HLS dir %q: %v", cfg.HLSDir, err)
+	for _, dir := range []string{
+		filepath.Join(cfg.HLSDir, "live"),
+		filepath.Join(cfg.HLSDir, "timeshift"),
+		filepath.Join(cfg.HLSDir, "demand", "live"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			log.Fatalf("could not create HLS dir %q: %v", dir, err)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	a := &agent{
-		cfg:   cfg,
-		api:   newAPIClient(cfg.APIURL, cfg.InternalToken),
-		procs: make(map[int64]*processInfo),
+		cfg:       cfg,
+		api:       newAPIClient(cfg.APIURL, cfg.InternalToken, cfg.ServerID),
+		procs:     make(map[int64]*processInfo),
+		desired:   make(map[int64]desiredStream),
+		telemetry: newTelemetryCollector(),
 	}
 	log.Printf("streamd %s starting (api=%s, hls=%s)", cfg.Version, cfg.APIURL, cfg.HLSDir)
 	a.run(ctx)

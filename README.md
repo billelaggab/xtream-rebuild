@@ -2,7 +2,7 @@
 
 إعادة بناء حديثة (Clean-room) لمنظومة **Xtream UI / Xtream Codes Reborn** مع الحفاظ على توافق كامل مع العملاء القدامى.
 
-> **الحالة:** المرحلة 1 — **MVP عمودي يعمل من طرف إلى طرف**: لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. التوافق مع `player_api.php` و`get.php` وتشغيل بث Live عبر HLS مُختبر محلياً. المراحل التالية (VOD/Series/EPG، MAG/Stalker، Enigma2، الترحيل من القديم) في [`docs/06-roadmap.md`](docs/06-roadmap.md).
+> **الحالة:** المراحل 0–3 **منجزة ومختبرة** محلياً وعلى خادم Docker: لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. يشمل ذلك توافق العملاء (`player_api.php`، `get.php`، `xmltv.php`، `portal.php` لـ MAG، `enigma2.php`)، VOD/Series/EPG، لوحة الإدارة الكاملة ومنطقة الريسلر، تعدد سيرفرات LB مع تليمتري، بروفايلات ترميز، on-demand، TV Archive/timeshift، أمان (حظر IP/UA، Flood، مكافحة المشاركة)، و`/metrics` + لوحة صحة. المرحلة 4 (الترحيل من النظام القديم والتشغيل الإنتاجي) متبقية — انظر [`docs/06-roadmap.md`](docs/06-roadmap.md).
 
 ---
 
@@ -104,7 +104,7 @@ XTREAM_E2E_DSN="xtream:pass@tcp(127.0.0.1:3306)/xtream_test?parseTime=true&multi
 cd web && npm run build                 # بناء الواجهة
 ```
 
-ما يغطيه اختبار E2E: تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، وإبطال الجلسة عند الخروج.
+ما يغطيه اختبار E2E (`TestEndToEndPhase1/2/3`): تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، VOD/Series/EPG/XMLTV، الريسلر والتذاكر، تعدد السيرفرات والتليمتري، بروفايلات الترميز، MAG (`portal.php`) وEnigma2 (`enigma2.php`)، الحظر/Flood/مكافحة المشاركة، و`/stream-auth/*` و`/metrics`.
 
 ---
 
@@ -121,8 +121,9 @@ xtream-rebuild/
 │   ├── domain/           # نماذج المجال
 │   └── platform/         # config، db + migrations runner
 ├── web/                  # Next.js 16 + React 19 + Tailwind v4 (واجهة إدارة عربية RTL)
-├── migrations/           # 0001_init.sql (MariaDB 11.4)
-├── nginx/edge.conf       # نقطة الدخول: /api، /live، player_api.php، get.php، وواجهة الويب
+├── migrations/           # 0001_init.sql … 0003_phase3.sql (MariaDB 11.4)
+├── nginx/edge.conf       # نقطة الدخول: /api، /live، player_api.php، get.php، واجهة الويب
+├── nginx/rtmp.conf       # بروفايل rtmp الاختياري: nginx-rtmp + hooks المصادقة
 ├── docs/                 # وثائق المرحلة 0 والمعمارية
 ├── Dockerfile.api
 ├── Dockerfile.streamd
@@ -131,18 +132,18 @@ xtream-rebuild/
 └── .env.example
 ```
 
-### ما هو منجز في المرحلة 1
+### أبرز ما هو منجز (المراحل 1–3)
 
-- **API إداري** (`/api/v1/...`): دخول/خروج/`me`، لوحة قيادة، تصنيفات، قنوات (CRUD + تشغيل/إيقاف)، باقات (Bouquets)، حزم، مشتركون، سيرفرات، جلسات نشطة، سجلات تدقيق، إعدادات.
-- **أمان**: Argon2id لكلمات مرور المشرفين والمشتركين، جلسات مشرفين مخزّنة كتجزئات SHA-256 مع كوكي `HttpOnly` + `SameSite=Lax`، إلزام `X-CSRF-Token` للطلبات غير GET عند المصادقة بالكوكي، وصلاحيات أدوار.
-- **توافق Xtream**: `player_api.php` (بيانات الحساب، تصنيفات/قنوات Live، VOD/Series/EPG كأشكال فارغة مؤقتاً)، `get.php` (M3U/M3U Plus)، تسليم `/live/<user>/<pass>/<id>.m3u8|.ts` مع مصادقة المشترك، تحديد الاتصالات، وتحويل `.ts` إلى `.m3u8`.
-- **البث**: `streamd` يستعلم API، يشغّل FFmpeg (نسخ بدون إعادة ترميز لمصادر Live، إعادة معدل للملفات المحلية)، يعيد التشغيل بتراجع أسي عند الفشل، يوقف العمليات بأمان، ويرسل نبضات مع حالة كل عملية.
-- **الواجهة**: تسجيل دخول عربي RTL + لوحة قيادة + صفحات القنوات، التصنيفات، الباقات، الحزم، المشتركين، السيرفرات، الجلسات النشطة.
+- **API إداري** (`/api/v1/...`): دخول/خروج/`me`، لوحة قيادة، تصنيفات، قنوات (CRUD + تشغيل/إيقاف + إسناد سيرفر/بروفايل ترميز/on-demand/أرشيف)، VOD/Series/EPG، باقات، حزم، مشتركون، سيرفرات مع تليمتري واختبار اتصال، ريسيلر وتذاكر، أدوار وصلاحيات، أجهزة MAG/Enigma2، حظر وأحداث أمنية، صحة، إعدادات، جلسات نشطة، سجلات تدقيق.
+- **أمان**: Argon2id، جلسات مشرفين مخزّنة كتجزئات SHA-256 مع كوكي `HttpOnly` + `SameSite=Lax`، إلزام `X-CSRF-Token` للطلبات غير GET عند المصادقة بالكوكي، صلاحيات أدوار، حظر IP/UA، حد Flood، مكافحة مشاركة الحساب، وتوكن داخلي لمسارات `/internal/*` و`/stream-auth/*`.
+- **توافق Xtream**: `player_api.php` كامل، `panel_api.php`، `get.php` (M3U/M3U Plus)، `xmltv.php`، تسليم `/live` و`/movie` و`/series` و`/timeshift`، `portal.php` (MAG/Stalker) و`enigma2.php`.
+- **البث**: `streamd` يستعلم API حسب السيرفر، يشغّل FFmpeg (نسخ أو ترميز وفق بروفايل)، يدعم on-demand وTV Archive، يعيد التشغيل بتراجع أسي، يوقف العمليات بأمان، ويرسل نبضات مع تليمتري السيرفر والعمليات. بروفايل `rtmp` اختياري لـ nginx-rtmp مع auth hooks.
+- **الواجهة**: عربية RTL: لوحة قيادة، القنوات، التصنيفات، الباقات، الحزم، المشتركون، السيرفرات، الترميز، أجهزة MAG/Enigma2، الأمان، الصحة، الجلسات النشطة، الريسلر، التذاكر.
 
-### غير مشمول بعد (مراحل لاحقة)
+### غير مشمول بعد (المرحلة 4)
 
-- محتوى VOD/Series/EPG حقيقي، نقاط Xtream كاملة لبقية الإجراءات.
-- بروتوكول MAG/Stalker (`portal.php`) وEnigma2 (`enigma2.php`).
-- RTMP ingest عبر nginx-rtmp، موازنة أحمال متعددة السيرفرات، EPG/XMLTV، الترحيل من قاعدة `xtream_iptvpro` القديمة، الفواتير، منطقة الريسلر.
+- أداة الترحيل من `xtream_iptvpro` مع dry-run واختبار ترحيل نسخة حقيقية.
+- النسخ الاحتياطي/الاستعادة + cron، سكربت التثبيت الإنتاجي ووثائق النشر، اختبارات الحمل والأمان، واختبارات العقد (Golden).
+- القلب التلقائي للقنوات بين السيرفرات عند فشل السيرفر.
 
 التفاصيل الكاملة في [`docs/06-roadmap.md`](docs/06-roadmap.md).

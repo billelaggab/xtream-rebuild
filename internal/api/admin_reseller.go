@@ -23,6 +23,8 @@ var permissionCatalog = []string{
 	"resellers.read", "resellers.write",
 	"roles.read", "roles.write",
 	"settings.read", "settings.write",
+	"devices.read", "devices.write",
+	"security.read", "security.write",
 }
 
 func validPermission(p string) bool {

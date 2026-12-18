@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"xtream-rebuild/internal/auth"
@@ -33,18 +34,25 @@ type AuthInfo struct {
 }
 
 type Server struct {
-	db  *sql.DB
-	cfg config.Config
-	mux *http.ServeMux
-	pw  *pwCache
+	db            *sql.DB
+	cfg           config.Config
+	mux           *http.ServeMux
+	pw            *pwCache
+	flood         *floodLimiter
+	startedAt     time.Time
+	authFailures  atomic.Uint64
+	antiShareHits atomic.Uint64
+	floodBlocks   atomic.Uint64
 }
 
 func New(conn *sql.DB, cfg config.Config) *Server {
 	s := &Server{
-		db:  conn,
-		cfg: cfg,
-		mux: http.NewServeMux(),
-		pw:  newPWCache(30 * time.Second),
+		db:        conn,
+		cfg:       cfg,
+		mux:       http.NewServeMux(),
+		pw:        newPWCache(30 * time.Second),
+		flood:     newFloodLimiter(time.Minute),
+		startedAt: time.Now(),
 	}
 	s.routes()
 	return s
@@ -73,6 +81,15 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("HEAD /movie/{username}/{password}/{file}", s.handleMoviePlay)
 	s.mux.HandleFunc("GET /series/{username}/{password}/{file}", s.handleSeriesPlay)
 	s.mux.HandleFunc("HEAD /series/{username}/{password}/{file}", s.handleSeriesPlay)
+	s.mux.HandleFunc("GET /timeshift/{username}/{password}/{duration}/{file}", s.handleTimeshiftPlaylist)
+	s.mux.HandleFunc("HEAD /timeshift/{username}/{password}/{duration}/{file}", s.handleTimeshiftPlaylist)
+	s.mux.HandleFunc("GET /timeshift/{username}/{password}/{duration}/{streamID}/{segment}", s.handleTimeshiftSegment)
+
+	// Legacy client surface: Stalker/MAG and Enigma2.
+	s.mux.HandleFunc("GET /portal.php", s.handlePortal)
+	s.mux.HandleFunc("POST /portal.php", s.handlePortal)
+	s.mux.HandleFunc("GET /enigma2.php", s.handleEnigma2)
+	s.mux.HandleFunc("POST /enigma2.php", s.handleEnigma2)
 
 	// Admin API: auth.
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
@@ -184,6 +201,34 @@ func (s *Server) routes() {
 	// Internal streamd control plane.
 	s.mux.Handle("GET /internal/streamd/desired", s.requireInternal(http.HandlerFunc(s.handleDesiredStreams)))
 	s.mux.Handle("POST /internal/streamd/heartbeat", s.requireInternal(http.HandlerFunc(s.handleHeartbeat)))
+	s.mux.Handle("POST /internal/streamd/events", s.requireInternal(http.HandlerFunc(s.handleStreamdEvents)))
+
+	// Streaming auth hooks (nginx-rtmp / edge) and Prometheus metrics.
+	s.mux.Handle("POST /stream-auth/play", s.requireInternal(http.HandlerFunc(s.handleStreamAuthPlay)))
+	s.mux.Handle("POST /stream-auth/publish", s.requireInternal(http.HandlerFunc(s.handleStreamAuthPublish)))
+	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
+
+	// Admin API: Phase 3 (LB telemetry, transcoding, devices, security, health).
+	s.mux.Handle("GET /api/v1/servers/{id}", s.protect(s.handleGetServer, "servers.read"))
+	s.mux.Handle("POST /api/v1/servers/{id}/test", s.protect(s.handleTestServer, "servers.read"))
+	s.mux.Handle("GET /api/v1/transcoding", s.protect(s.handleListTranscoding, "settings.read"))
+	s.mux.Handle("POST /api/v1/transcoding", s.protect(s.handleCreateTranscoding, "settings.write"))
+	s.mux.Handle("PUT /api/v1/transcoding/{id}", s.protect(s.handleUpdateTranscoding, "settings.write"))
+	s.mux.Handle("DELETE /api/v1/transcoding/{id}", s.protect(s.handleDeleteTranscoding, "settings.write"))
+	s.mux.Handle("GET /api/v1/mag", s.protect(s.handleListMAG, "devices.read"))
+	s.mux.Handle("POST /api/v1/mag", s.protect(s.handleCreateMAG, "devices.write"))
+	s.mux.Handle("PUT /api/v1/mag/{id}", s.protect(s.handleUpdateMAG, "devices.write"))
+	s.mux.Handle("DELETE /api/v1/mag/{id}", s.protect(s.handleDeleteMAG, "devices.write"))
+	s.mux.Handle("GET /api/v1/enigma", s.protect(s.handleListEnigma, "devices.read"))
+	s.mux.Handle("POST /api/v1/enigma", s.protect(s.handleCreateEnigma, "devices.write"))
+	s.mux.Handle("PUT /api/v1/enigma/{id}", s.protect(s.handleUpdateEnigma, "devices.write"))
+	s.mux.Handle("DELETE /api/v1/enigma/{id}", s.protect(s.handleDeleteEnigma, "devices.write"))
+	s.mux.Handle("GET /api/v1/security/blocked", s.protect(s.handleListBlocked, "security.read"))
+	s.mux.Handle("POST /api/v1/security/blocked", s.protect(s.handleCreateBlocked, "security.write"))
+	s.mux.Handle("DELETE /api/v1/security/blocked/{id}", s.protect(s.handleDeleteBlocked, "security.write"))
+	s.mux.Handle("GET /api/v1/security/events", s.protect(s.handleListSecurityEvents, "security.read"))
+	s.mux.Handle("GET /api/v1/security/summary", s.protect(s.handleSecuritySummary, "security.read"))
+	s.mux.Handle("GET /api/v1/health", s.protect(s.handleHealth, "dashboard.read"))
 }
 
 // RunMaintenance periodically archives stale viewing sessions until ctx is done.
@@ -284,7 +329,12 @@ WHERE se.token_hash = ? AND se.expires_at > UTC_TIMESTAMP(6) AND st.status = 'ac
 func (s *Server) requireInternal(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := r.Header.Get("X-Internal-Token")
-		if subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.InternalToken)) != 1 {
+		// nginx-rtmp hooks cannot set custom headers, so streaming auth hooks
+		// accept the internal token as a query parameter instead.
+		if token == "" && strings.HasPrefix(r.URL.Path, "/stream-auth/") {
+			token = r.URL.Query().Get("internal_token")
+		}
+		if s.cfg.InternalToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.InternalToken)) != 1 {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid internal token")
 			return
 		}

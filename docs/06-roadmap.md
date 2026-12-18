@@ -30,16 +30,17 @@
 - [x] `panel_api.php`.
 - **معيار القبول:** تطبيق مثل TiviMate يعمل مع كل أفعال player_api وM3U وEPG.
 
-## المرحلة 3 — البث المتقدم والأجهزة (3–5 أسابيع)
-- [ ] LB متعدد السيرفرات + جدولة + قلب عند الفشل.
-- [ ] RTMP/HTTP-FLV + nginx-rtmp + auth hooks.
-- [ ] Timeshift / TV Archive / Delay.
-- [ ] Transcoding profiles + on-demand + always-on.
-- [ ] MAG/Stalker (`portal.php`) + إدارة الأجهزة.
-- [ ] Enigma2 (`enigma2.php`) + إدارة الأجهزة.
-- [ ] كشف المشاركة/Flood/Block IP/UA + ISP/Geo.
-- [ ] مراقبة: Prometheus metrics + لوحة صحة.
-- **معيار القبول:** بث يعمل عبر أكثر من سيرفر LB، وعميل MAG حقيقي/محاكى يسجّل ويكمل Handshake ويتصفح القنوات.
+## المرحلة 3 — البث المتقدم والأجهزة ✅ (منجزة ومختبرة)
+- [x] LB متعدد السيرفرات: إسناد القنوات لسيرفر (`server_id`)، heartbeat/تليمتري (CPU/ذاكرة/شبكة/جلسات)، `max_streams`/`weight`، واختبار اتصال (`POST /api/v1/servers/{id}/test`).
+  - ملاحظة: القلب التلقائي لقناة إلى سيرفر آخر عند فشل السيرفر غير منفّذ بعد؛ إعادة تشغيل FFmpeg محلياً داخل `streamd` مع Backoff.
+- [x] RTMP/HTTP-FLV + nginx-rtmp + auth hooks (بروفايل Compose اختياري `rtmp`؛ يتطلب ضبط `internal_token` و`rtmp.publish_token`).
+- [x] Timeshift / TV Archive: خرج HLS ثانٍ في `HLS_DIR/timeshift/<streamID>` وتسليم `/timeshift/<user>/<pass>/<duration>/<file>`.
+- [x] Transcoding profiles + on-demand + always-on: `transcoding_profiles` CRUD، تطبيق `-c:v/-preset/-b:v/-vf/-c:a/-b:a`، تشغيل عند الطلب عبر ملف الطلب ومهلة خمول `ON_DEMAND_IDLE_TIMEOUT`.
+- [x] MAG/Stalker (`portal.php`) + إدارة الأجهزة: Handshake + توكن مخزّن مجزّأً، `get_profile`, `get_account_info`, `get_genres`, `get_all_channels`, `get_ordered_list`, `create_link`, VOD/Series/EPG، تغليف `{js:...}`.
+- [x] Enigma2 (`enigma2.php`) + إدارة الأجهزة: HTTP Basic أو `username/password`، تتبّع `device_key`، أفعال Live/VOD/Series بصيغة XML.
+- [x] كشف المشاركة/Flood/Block IP/UA + ISP/Geo: `security.*` settings، `blocked_entities`، `security_events`، عدّادات في `/metrics` وملخص أمني.
+- [x] مراقبة: Prometheus `/metrics` + لوحة صحة (`/api/v1/health`) تعرض السيرفرات والعمليات والجلسات.
+- **معيار القبول:** ✅ بث يعمل عبر أكثر من سيرفر LB (إسناد + heartbeat + تليمتري مُتحقق في E2E)، وعميل MAG محاكى يسجّل ويكمل Handshake ويتصفح القنوات وينشئ رابط تشغيل، واختبار E2E للمرحلة 3 (`TestEndToEndPhase3`) أخضر.
 
 ## المرحلة 4 — الترحيل والتشغيل الإنتاجي (2–3 أسابيع)
 - [ ] أداة `migrate` مع dry-run وتقارير.

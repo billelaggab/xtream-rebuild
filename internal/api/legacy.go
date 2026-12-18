@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -142,9 +143,13 @@ WHERE pb.package_id = ? AND bi.stream_id = ?`, packageID, streamID).Scan(&count)
 // ---------------------------------------------------------------------------
 
 func (s *Server) handlePlayerAPI(w http.ResponseWriter, r *http.Request) {
+	if !s.screenLegacyRequest(w, r) {
+		return
+	}
 	creds := legacyCredentials(r)
 	sub, err := s.subscriberFromRequest(r, creds)
 	if err != nil {
+		s.authFailures.Add(1)
 		status := "Invalid"
 		if errors.Is(err, errSubscriberExpired) {
 			status = "Expired"
@@ -293,7 +298,8 @@ func (s *Server) playerLiveStreams(w http.ResponseWriter, r *http.Request, sub *
 	}
 	query := `
 SELECT st.id, st.name, COALESCE(st.logo_url, ''), COALESCE(st.epg_channel_id, ''),
-       COALESCE(st.category_id, 0), st.created_at, COALESCE(c.sort_order, 0)
+       COALESCE(st.category_id, 0), st.created_at, COALESCE(c.sort_order, 0),
+       COALESCE(st.tv_archive, 0), COALESCE(st.tv_archive_duration, 0)
 FROM streams st
 LEFT JOIN categories c ON c.id = st.category_id
 WHERE st.type = 'live' AND st.enabled = 1`
@@ -330,9 +336,15 @@ WHERE st.type = 'live' AND st.enabled = 1`
 			name, logo, epg string
 			added           time.Time
 			sortOrder       int
+			tvArchive       bool
+			tvArchiveDays   int
 		)
-		if err := rows.Scan(&id, &name, &logo, &epg, &categoryID, &added, &sortOrder); err != nil {
+		if err := rows.Scan(&id, &name, &logo, &epg, &categoryID, &added, &sortOrder, &tvArchive, &tvArchiveDays); err != nil {
 			continue
+		}
+		tvArchiveInt := 0
+		if tvArchive {
+			tvArchiveInt = 1
 		}
 		num++
 		out = append(out, map[string]any{
@@ -345,9 +357,9 @@ WHERE st.type = 'live' AND st.enabled = 1`
 			"added":               strconv.FormatInt(added.Unix(), 10),
 			"category_id":         strconv.FormatInt(categoryID, 10),
 			"custom_sid":          "",
-			"tv_archive":          0,
+			"tv_archive":          tvArchiveInt,
 			"direct_source":       "",
-			"tv_archive_duration": 0,
+			"tv_archive_duration": tvArchiveDays,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -358,9 +370,13 @@ WHERE st.type = 'live' AND st.enabled = 1`
 // ---------------------------------------------------------------------------
 
 func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
+	if !s.screenLegacyRequest(w, r) {
+		return
+	}
 	creds := legacyCredentials(r)
 	sub, err := s.subscriberFromRequest(r, creds)
 	if err != nil {
+		s.authFailures.Add(1)
 		http.Error(w, "Invalid username or password", http.StatusUnauthorized)
 		return
 	}
@@ -537,12 +553,16 @@ func attrEscape(v string) string {
 // ---------------------------------------------------------------------------
 
 func (s *Server) handleLivePlaylist(w http.ResponseWriter, r *http.Request) {
+	if !s.screenLegacyRequest(w, r) {
+		return
+	}
 	username := r.PathValue("username")
 	password := r.PathValue("password")
 	file := r.PathValue("file")
 
-	sub, err := s.authenticateSubscriber(r.Context(), username, password)
+	sub, err := s.subscriberFromStreamCreds(r.Context(), username, password)
 	if err != nil {
+		s.authFailures.Add(1)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -561,6 +581,12 @@ func (s *Server) handleLivePlaylist(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
+	if s.checkAntiShare(w, r, sub, streamID) {
+		return
+	}
+
+	// Signal demand so on-demand channels are started by streamd.
+	s.touchStreamDemand(streamID)
 
 	// Legacy players often request the .ts URL directly; send them to HLS.
 	if ext == "ts" {
@@ -594,7 +620,7 @@ ON DUPLICATE KEY UPDATE last_seen_at = VALUES(last_seen_at), stream_id = VALUES(
 
 	// Wait briefly for streamd to produce the first playlist.
 	playlistPath := filepath.Join(s.cfg.HLSDir, "live", strconv.FormatInt(streamID, 10), "index.m3u8")
-	deadline := time.Now().Add(4 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if info, err := osStat(playlistPath); err == nil && info.Size() > 0 {
 			break
@@ -609,13 +635,17 @@ ON DUPLICATE KEY UPDATE last_seen_at = VALUES(last_seen_at), stream_id = VALUES(
 }
 
 func (s *Server) handleLiveSegment(w http.ResponseWriter, r *http.Request) {
+	if !s.screenLegacyRequest(w, r) {
+		return
+	}
 	username := r.PathValue("username")
 	password := r.PathValue("password")
 	streamIDText := r.PathValue("streamID")
 	segment := r.PathValue("segment")
 
-	sub, err := s.authenticateSubscriber(r.Context(), username, password)
+	sub, err := s.subscriberFromStreamCreds(r.Context(), username, password)
 	if err != nil {
+		s.authFailures.Add(1)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -637,6 +667,11 @@ func (s *Server) handleLiveSegment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
+	if s.checkAntiShare(w, r, sub, streamID) {
+		return
+	}
+
+	s.touchStreamDemand(streamID)
 
 	// Touch session if it exists (playlist poll normally creates it).
 	sessionKey := sessionKeyFor(sub.ID, streamID, clientIP(r), r.UserAgent(), "hls")
@@ -698,6 +733,23 @@ func truncate(s string, max int) string {
 	return s[:max]
 }
 
+// touchStreamDemand records that a client requested a stream so streamd can
+// start on-demand channels and keep them alive while being watched.
+func (s *Server) touchStreamDemand(streamID int64) {
+	if s.cfg.HLSDir == "" || streamID <= 0 {
+		return
+	}
+	dir := filepath.Join(s.cfg.HLSDir, "demand", "live")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	marker := filepath.Join(dir, strconv.FormatInt(streamID, 10))
+	now := time.Now()
+	if err := os.WriteFile(marker, []byte(now.UTC().Format(time.RFC3339Nano)), 0o644); err != nil {
+		_ = os.Chtimes(marker, now, now)
+	}
+}
+
 // archiveStaleSessions moves inactive sessions to history and deletes them.
 func (s *Server) archiveStaleSessions(ctx context.Context) {
 	_, _ = s.db.ExecContext(ctx, `
@@ -707,137 +759,4 @@ FROM sessions_active
 WHERE last_seen_at < UTC_TIMESTAMP(6) - INTERVAL 30 SECOND`)
 	_, _ = s.db.ExecContext(ctx, `
 DELETE FROM sessions_active WHERE last_seen_at < UTC_TIMESTAMP(6) - INTERVAL 30 SECOND`)
-}
-
-// ---------------------------------------------------------------------------
-// Internal streamd control plane
-// ---------------------------------------------------------------------------
-
-type desiredStream struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	SourceURL string `json:"source_url"`
-}
-
-type desiredResponse struct {
-	ServerID int64           `json:"server_id"`
-	Streams  []desiredStream `json:"streams"`
-}
-
-func (s *Server) handleDesiredStreams(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	var serverID int64
-	if err := s.db.QueryRowContext(ctx, `SELECT id FROM servers ORDER BY is_main DESC, id ASC LIMIT 1`).Scan(&serverID); err != nil {
-		writeError(w, http.StatusInternalServerError, "server_error", "no server configured")
-		return
-	}
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id, name, source_url FROM streams WHERE type = 'live' AND enabled = 1 ORDER BY id`)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "server_error", "could not load desired streams")
-		return
-	}
-	defer rows.Close()
-	streams := make([]desiredStream, 0)
-	for rows.Next() {
-		var item desiredStream
-		if err := rows.Scan(&item.ID, &item.Name, &item.SourceURL); err != nil {
-			writeError(w, http.StatusInternalServerError, "server_error", "could not read desired streams")
-			return
-		}
-		streams = append(streams, item)
-	}
-	writeJSON(w, http.StatusOK, desiredResponse{ServerID: serverID, Streams: streams})
-}
-
-type heartbeatProcess struct {
-	StreamID  int64      `json:"stream_id"`
-	PID       int        `json:"pid"`
-	Status    string     `json:"status"`
-	LastError *string    `json:"last_error"`
-	StartedAt *time.Time `json:"started_at"`
-}
-
-type heartbeatRequest struct {
-	ServerID  int64              `json:"server_id"`
-	Version   string             `json:"version"`
-	Processes []heartbeatProcess `json:"processes"`
-}
-
-var validInstanceStatuses = map[string]bool{
-	"starting": true, "running": true, "stopped": true, "error": true,
-}
-
-func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
-	var req heartbeatRequest
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-	if req.ServerID <= 0 {
-		writeError(w, http.StatusUnprocessableEntity, "validation_error", "server_id is required")
-		return
-	}
-	ctx := r.Context()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "server_error", "could not start transaction")
-		return
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, `
-UPDATE servers SET last_heartbeat_at = UTC_TIMESTAMP(6), status = 'online' WHERE id = ?`, req.ServerID); err != nil {
-		writeError(w, http.StatusInternalServerError, "server_error", "could not update server heartbeat")
-		return
-	}
-
-	reported := make(map[int64]bool, len(req.Processes))
-	for _, p := range req.Processes {
-		status := p.Status
-		if !validInstanceStatuses[status] {
-			status = "error"
-		}
-		var pid any
-		if p.PID > 0 {
-			pid = p.PID
-		}
-		reported[p.StreamID] = true
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO stream_instances (stream_id, server_id, pid, status, last_error, started_at, last_heartbeat_at)
-VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
-ON DUPLICATE KEY UPDATE pid = VALUES(pid), status = VALUES(status), last_error = VALUES(last_error),
-  started_at = COALESCE(VALUES(started_at), started_at), last_heartbeat_at = UTC_TIMESTAMP(6)`,
-			p.StreamID, req.ServerID, pid, status, p.LastError, p.StartedAt); err != nil {
-			writeError(w, http.StatusInternalServerError, "server_error", "could not record process")
-			return
-		}
-	}
-
-	// Instances that disappeared from the heartbeat are no longer running.
-	rows, err := tx.QueryContext(ctx, `SELECT id, stream_id FROM stream_instances WHERE server_id = ? AND status IN ('starting','running')`, req.ServerID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "server_error", "could not load instances")
-		return
-	}
-	var stale []int64
-	for rows.Next() {
-		var instanceID, streamID int64
-		if err := rows.Scan(&instanceID, &streamID); err == nil && !reported[streamID] {
-			stale = append(stale, instanceID)
-		}
-	}
-	rows.Close()
-	for _, instanceID := range stale {
-		if _, err := tx.ExecContext(ctx, `UPDATE stream_instances SET status = 'stopped', pid = NULL WHERE id = ?`, instanceID); err != nil {
-			writeError(w, http.StatusInternalServerError, "server_error", "could not update instance")
-			return
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		writeError(w, http.StatusInternalServerError, "server_error", "could not commit heartbeat")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "server_id": req.ServerID})
 }

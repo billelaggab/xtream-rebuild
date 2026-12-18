@@ -21,20 +21,27 @@ type Category struct {
 }
 
 type Stream struct {
-	ID           int64     `json:"id"`
-	Name         string    `json:"name"`
-	Type         string    `json:"type"`
-	CategoryID   *int64    `json:"category_id"`
-	CategoryName *string   `json:"category_name,omitempty"`
-	SourceURL    string    `json:"source_url"`
-	LogoURL      *string   `json:"logo_url,omitempty"`
-	EpgChannelID *string   `json:"epg_channel_id,omitempty"`
-	Enabled      bool      `json:"enabled"`
-	Status       string    `json:"status"`
-	PID          *int      `json:"pid,omitempty"`
-	LastError    *string   `json:"last_error,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	Type             string    `json:"type"`
+	CategoryID       *int64    `json:"category_id"`
+	CategoryName     *string   `json:"category_name,omitempty"`
+	SourceURL        string    `json:"source_url"`
+	LogoURL          *string   `json:"logo_url,omitempty"`
+	EpgChannelID     *string   `json:"epg_channel_id,omitempty"`
+	Enabled          bool      `json:"enabled"`
+	Status           string    `json:"status"`
+	PID              *int      `json:"pid,omitempty"`
+	LastError        *string   `json:"last_error,omitempty"`
+	ServerID         *int64    `json:"server_id,omitempty"`
+	ServerName       *string   `json:"server_name,omitempty"`
+	TranscodeProfile *int64    `json:"transcode_profile_id,omitempty"`
+	TranscodeName    *string   `json:"transcode_profile_name,omitempty"`
+	OnDemand         bool      `json:"on_demand"`
+	TVArchive        bool      `json:"tv_archive"`
+	TVArchiveDays    int       `json:"tv_archive_duration"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 type StreamLite struct {
@@ -77,6 +84,15 @@ type Server struct {
 	RTMPPort        int        `json:"rtmp_port"`
 	IsMain          bool       `json:"is_main"`
 	Status          string     `json:"status"`
+	CPUPercent      float64    `json:"cpu_percent"`
+	LoadAvg         float64    `json:"load_avg"`
+	MemPercent      float64    `json:"mem_percent"`
+	NetMbps         float64    `json:"net_mbps"`
+	ActiveStreams   int        `json:"active_streams"`
+	ActiveClients   int        `json:"active_clients"`
+	AgentVersion    string     `json:"agent_version"`
+	MaxStreams      int        `json:"max_streams"`
+	Weight          int        `json:"weight"`
 	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
@@ -277,4 +293,71 @@ type TicketMessage struct {
 	StaffUsername *string   `json:"staff_username,omitempty"`
 	Body          string    `json:"body"`
 	CreatedAt     time.Time `json:"created_at"`
+}
+
+type TranscodingProfile struct {
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	VideoCodec       string    `json:"video_codec"`
+	AudioCodec       string    `json:"audio_codec"`
+	VideoBitrateKbps int       `json:"video_bitrate_kbps"`
+	AudioBitrateKbps int       `json:"audio_bitrate_kbps"`
+	Width            int       `json:"width"`
+	Height           int       `json:"height"`
+	Preset           string    `json:"preset"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+type MAGDevice struct {
+	ID                 int64      `json:"id"`
+	SubscriberID       int64      `json:"subscriber_id"`
+	SubscriberUsername string     `json:"subscriber_username,omitempty"`
+	MAC                string     `json:"mac"`
+	Model              string     `json:"model"`
+	Firmware           string     `json:"firmware"`
+	Status             string     `json:"status"`
+	LastSeenAt         *time.Time `json:"last_seen_at,omitempty"`
+	LastIP             string     `json:"last_ip"`
+	LastUA             string     `json:"last_ua"`
+	TokenExpiresAt     *time.Time `json:"token_expires_at,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+}
+
+type EnigmaDevice struct {
+	ID                 int64      `json:"id"`
+	SubscriberID       int64      `json:"subscriber_id"`
+	SubscriberUsername string     `json:"subscriber_username,omitempty"`
+	DeviceKey          string     `json:"device_key"`
+	Name               string     `json:"name"`
+	Status             string     `json:"status"`
+	LastSeenAt         *time.Time `json:"last_seen_at,omitempty"`
+	LastIP             string     `json:"last_ip"`
+	LastUA             string     `json:"last_ua"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+}
+
+type BlockedEntity struct {
+	ID        int64      `json:"id"`
+	Kind      string     `json:"kind"`
+	Pattern   string     `json:"pattern"`
+	Reason    string     `json:"reason"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+type SecurityEvent struct {
+	ID           int64     `json:"id"`
+	SubscriberID *int64    `json:"subscriber_id,omitempty"`
+	Username     *string   `json:"username,omitempty"`
+	Kind         string    `json:"kind"`
+	ClientIP     string    `json:"client_ip"`
+	UserAgent    string    `json:"user_agent"`
+	Country      string    `json:"country"`
+	ISP          string    `json:"isp"`
+	StreamID     *int64    `json:"stream_id,omitempty"`
+	Detail       string    `json:"detail"`
+	CreatedAt    time.Time `json:"created_at"`
 }
