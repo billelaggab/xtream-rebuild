@@ -1,167 +1,207 @@
 # Xtream Rebuild
 
-إعادة بناء حديثة (Clean-room) لمنظومة **Xtream UI / Xtream Codes Reborn** مع الحفاظ على توافق كامل مع العملاء القدامى.
+**A clean-room rebuild of Xtream UI (Xtream Codes Reborn): a Go API, an FFmpeg streaming agent, and a modern Arabic RTL Next.js admin console that remains wire-compatible with legacy IPTV clients.**
 
-> **الحالة:** المراحل 0–4 **منجزة ومختبرة محلياً** (التحقق النهائي على نسخة DB قديمة حقيقية مؤجّل حتى توفر الخادم): لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. يشمل ذلك توافق العملاء (`player_api.php`، `get.php`، `xmltv.php`، `portal.php` لـ MAG، `enigma2.php`)، VOD/Series/EPG مع **متصفح ملفات من الخادم** لاختيار أفلام VOD وحلقات المسلسلات وبثّها محلياً بدعم Range، لوحة الإدارة الكاملة ومنطقة الريسلر، تعدد سيرفرات LB مع تليمتري، بروفايلات ترميز، on-demand، TV Archive/timeshift، أمان (حظر IP/UA، Flood، مكافحة المشاركة، ثقة `X-Forwarded-For` محدودة بالوسطاء الموثوقين)، `/metrics` + لوحة صحة، أداة الترحيل `cmd/migrate` (dry-run/apply/idempotent/ترقية كلمات المرور إلى Argon2id)، سكربتات النسخ الاحتياطي/الاستعادة/التثبيت/التحديث، اختبارات عقد Golden لكل واجهات التوافق، واختبارات أمان وحمل (`cmd/loadtest`) — انظر [`docs/05-migration.md`](docs/05-migration.md)، [`docs/06-roadmap.md`](docs/06-roadmap.md) و[`docs/08-operations.md`](docs/08-operations.md).
+[![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Next.js](https://img.shields.io/badge/Next.js-16.5-000000?logo=nextdotjs&logoColor=white)](web/package.json)
+[![React](https://img.shields.io/badge/React-19.3-61DAFB?logo=react&logoColor=white)](web/package.json)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](web/package.json)
+[![MariaDB](https://img.shields.io/badge/MariaDB-11.4-003545?logo=mariadb&logoColor=white)](docker-compose.yml)
+[![Docker Compose](https://img.shields.io/badge/Docker_Compose-ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 
 ---
 
-## القرارات المعتمدة
+## Table of Contents
 
-| المحور | القرار |
+- [Overview](#overview)
+- [Status](#status)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Tech Stack](#tech-stack)
+- [Repository Layout](#repository-layout)
+- [Quick Start](#quick-start)
+- [Admin Console](#admin-console)
+- [Server-Side Media Library](#server-side-media-library)
+- [Migrating from Legacy Xtream UI](#migrating-from-legacy-xtream-ui)
+- [Configuration](#configuration)
+- [Local Development](#local-development)
+- [Testing and QA](#testing-and-qa)
+- [Operations](#operations)
+- [Documentation](#documentation)
+- [Roadmap and Known Gaps](#roadmap-and-known-gaps)
+- [Project Principles](#project-principles)
+
+---
+
+## Overview
+
+**Xtream Rebuild** is a ground-up replacement for the legacy Xtream UI / Xtream Codes Reborn IPTV management platform. It is built from scratch without reusing the legacy obfuscated PHP code, old binaries, or hard-coded XOR configuration keys.
+
+The system comprises:
+
+- **Admin panel:** A fully responsive Arabic RTL Next.js console for managing live streams, VOD, series, EPG, bouquets, packages, subscribers, resellers, tickets, servers, transcoding profiles, MAG/Enigma2 devices, security, and system health.
+- **Go API:** An administrative REST API (`/api/v1/*`) plus drop-in legacy client endpoints so existing players, MAG/Stalker portals, Enigma2 receivers, and M3U playlists continue to work unchanged.
+- **Streaming agent (`streamd`):** A per-server agent that polls desired stream state, launches and supervises FFmpeg processes (stream copy or transcoding profile), handles on-demand and TV Archive, and reports heartbeats and telemetry.
+- **Migration tool (`cmd/migrate`):** A safe, dry-run-first importer for legacy `xtream_iptvpro` databases with idempotent apply, structured reports, and transparent password upgrades to Argon2id on first successful login.
+- **Edge and operations:** nginx edge proxy, optional nginx-rtmp profile, production install/update/backup/restore scripts, and monitoring endpoints.
+
+---
+
+## Status
+
+**Phases 0–4 are implemented and covered by automated tests** (Go unit tests, end-to-end tests against MariaDB, security hardening tests, legacy contract golden tests, migration integration tests, and a load-testing CLI).
+
+Remaining verification work:
+
+- [ ] End-to-end migration against a **real** legacy `xtream_iptvpro` database copy (synthetic fixtures are already covered by tests).
+- [ ] Final live deployment check on the target server (see [`docs/09-go-live.md`](docs/09-go-live.md)).
+- [ ] Automatic stream failover between servers when one server fails (not yet implemented).
+
+See [`docs/06-roadmap.md`](docs/06-roadmap.md) for full phase details. Detailed design documentation is currently written in Arabic.
+
+---
+
+## Features
+
+### Admin Console
+
+- Arabic RTL interface with a modern "broadcast operations console" design, built with Next.js 16 (App Router), React 19, Tailwind CSS v4, and Lucide icons.
+- **Light/dark mode** with instant switching, persisted in `localStorage`, and a no-flash init script.
+- **Local font selector** — Cairo (default), Tajawal, and IBM Plex Sans Arabic — bundled locally via Fontsource (no build-time Google Fonts fetch), plus IBM Plex Mono for paths and identifiers.
+- Grouped sidebar navigation with active indicators, sticky glass top bar with breadcrumb, mobile drawer, and user card/logout.
+- Complete management pages: dashboard, streams, VOD, series, EPG, categories, bouquets, packages, subscribers, resellers, tickets, roles and permissions, servers, transcoding profiles, MAG devices, Enigma2 devices, security, system health, and active sessions.
+- Server-side **media browser** modal for picking VOD and series files directly from the server.
+
+### API and Legacy Compatibility
+
+- Legacy Xtream client surfaces:
+  - `player_api.php` and `panel_api.php`
+  - `get.php` (M3U / M3U Plus)
+  - `xmltv.php`
+  - `portal.php` (MAG / Stalker)
+  - `enigma2.php`
+  - Streaming paths: `/live/...`, `/movie/...`, `/series/...`, `/timeshift/...`
+- Administrative REST API under `/api/v1/*` with consistent response envelopes.
+- Role-based access control with a 20-permission catalog (`dashboard.read`, `catalog.read/write`, `subscribers.read/write`, `servers.read/write`, `epg.read/write`, `tickets.read/write`, `resellers.read/write`, `roles.read/write`, `settings.read/write`, `devices.read/write`, `security.read/write`, and wildcard `*`).
+- Local media playback via HTTP `Range`/`HEAD`; remote sources keep legacy `302` redirects.
+
+### Streaming and Media
+
+- `streamd` agent per server: polls desired state, runs FFmpeg under a safe argument list (no shell), and manages HLS output in a shared volume.
+- Stream modes: live streams, VOD, series episodes, on-demand start, and TV Archive/timeshift.
+- Transcoding profiles with stream copy as the default.
+- Multi-server load balancing with server telemetry (CPU, memory, bandwidth, active processes).
+- Optional `rtmp` Compose profile for nginx-rtmp ingest with authentication hooks.
+- **Media library binding:** host folder mounted read-only into the `api` container; path-traversal and symlink-escape protection; configurable roots and extension allow-list.
+
+### Security
+
+- Argon2id password hashing for all new credentials and transparent upgrade of legacy password formats (`bcrypt`, `md5:`, `sha1:`, `sha256:`, `plain:`, bare 32/40/64-char hex) after successful login.
+- Admin sessions stored as SHA-256 hashes; `HttpOnly` + `SameSite=Lax` cookie; `X-CSRF-Token` required on non-GET cookie-authenticated writes.
+- `X-Internal-Token` protection for `/internal/*` and `/stream-auth/*`; the edge proxy hides these namespaces and `/metrics`.
+- Trusted-proxy-aware client IP resolution: `X-Forwarded-For` / `X-Real-IP` are honored only from configured CIDRs (`TRUSTED_PROXIES`).
+- IP and User-Agent blocking, flood protection, connection limits, and concurrent-usage/anti-sharing enforcement.
+- Audit logging for administrative changes; Prometheus-style `/metrics`, `/healthz`, and `/readyz`.
+- All secrets are supplied through environment variables (`.env`); development defaults in Compose are placeholders.
+
+### Operations and Migration
+
+- `cmd/migrate` imports legacy `xtream_iptvpro` data without modifying the source database:
+  - Default dry-run, single target transaction, rollback on failure.
+  - `--apply` commits and records the run in `migration_runs`.
+  - Idempotent re-runs via `legacy_id` mappings.
+  - JSON output and report file (`--json`, `--report`).
+  - Exit codes: `1` when a section has failed rows, `2` for runtime/configuration errors.
+- Production scripts: `scripts/install.sh`, `scripts/update.sh`, `scripts/backup.sh`, `scripts/restore.sh`.
+- Backup archives include the database dump, `.env` copy, checksums, and manifest; restore script supports interactive confirmation or `--yes`.
+
+---
+
+## Architecture
+
+```text
+                         +------------------------------------+
+                         |        Next.js admin web           |
+                         |   (Arabic RTL, Tailwind, RTL UI)   |
+                         +----------------+-------------------+
+                                          | REST /api/v1 (proxied via edge)
++-----------------------------------------v-----------------------------------------+
+|                                  Go API (api)                                     |
+|  Admin REST /api/v1/*        Legacy clients: player_api.php, get.php, xmltv.php   |
+|  /portal.php, /enigma2.php   Internal: /internal/*, /stream-auth/*                |
++--------+-----------------------------+-----------------------------+--------------+
+         |                             |                             |
+   +-----v------+               +------v------+               +------v-------+
+   |  MariaDB   |               |   Redis 7   |               |  HLS volume  |
+   |  11.4 LTS  |               |  (Compose)  |               | (shared FS)  |
+   +------------+               +-------------+               +------+-------+
+                                                                     |
+   +-----------------------------------------------------------------v----------+
+   |  streamd (one agent per streaming server)                                  |
+   |  desired-state polling  ->  FFmpeg (copy / transcode)  ->  HLS / .ts       |
+   |  heartbeat + server telemetry                   optional nginx-rtmp profile |
+   +----------------------------------------------------------------------------+
+```
+
+Request flow summary:
+
+- **Admin UI** calls `/api/v1/*` through the edge nginx proxy.
+- **Legacy clients** hit nginx, which forwards compatibility endpoints and stream sessions to the Go API; the API plays local media directly (supporting `Range`) or redirects remote sources.
+- **Streaming** is driven by `streamd`, which polls the API for desired stream state, starts FFmpeg, writes HLS segments into the shared `hls_data` volume, and posts heartbeats/telemetry back to the API.
+- **Edge nginx** serves as the single public entry point on `EDGE_HTTP_PORT` (default `8080`).
+
+> Redis 7 is provisioned in Compose for caching/presence work; the current API does not require it at runtime.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
 |---|---|
-| النطاق | بديل كامل على مراحل (لوحة إدارة + API + محرك بث + مثبت حديث) |
-| الخادم | **Go** |
-| الواجهة | **React / Next.js** |
-| قاعدة البيانات | **MariaDB** |
-| التشغيل | **Docker Compose** |
-| التوافق | عملاء Xtream + M3U + XMLTV + Stalker/MAG + Enigma2 + ترحيل قاعدة البيانات القديمة |
+| API | Go 1.26 (`net/http` ServeMux), MySQL driver, `golang.org/x/crypto` |
+| Streaming agent | Go 1.26, FFmpeg (stream copy / transcode) |
+| Streaming delivery | HLS / MPEG-TS via nginx edge; optional nginx-rtmp / HTTP-FLV profile |
+| Database | MariaDB 11.4 LTS (`utf8mb4`) |
+| Cache | Redis 7 (provisioned in Compose) |
+| Admin UI | Next.js 16.5 (App Router, standalone output), React 19.3, Tailwind CSS v4, Lucide icons, Fontsource fonts |
+| Edge proxy | nginx 1.27 Alpine |
+| Packaging | Docker Engine + Docker Compose v2, multi-stage Dockerfiles |
 
-## مبادئ المشروع
+### Design Decisions
 
-1. **Clean-room:** لا نعيد استخدام أي كود PHP مبهم (`goto`/ionCube) ولا أي ثنائيات قديمة (PHP 7.2.3، nginx 1.14/1.16، FFmpeg قديم). تُستخرج المواصفات فقط ثم يُكتب الكود من الصفر.
-2. **توافق العميل أولاً:** شكل استجابات `player_api.php` و`get.php` و`xmltv.php` و`portal.php` هو العقد الثابت، وليس شكل قاعدة البيانات القديمة.
-3. **الأمان افتراضياً:** كلمات مرور حديثة، صلاحيات دقيقة، أسرار خارج الكود، بلا مفاتيح XOR ثابتة، وبلا أوامر shell قابلة للحقن.
-4. **الرصد والاسترجاع:** كل عملية بث لها حالة وheartbeat وحدود موارد، وكل تغيير إداري يُسجَّل في Audit Log.
-5. **شرائح عمودية:** كل مرحلة تنتج شيئاً يعمل من طرف إلى طرف وقابلاً للاختبار.
-
----
-
-## خريطة الوثائق
-
-| الملف | المحتوى |
+| Topic | Decision |
 |---|---|
-| [`docs/00-spec.md`](docs/00-spec.md) | نطاق المنتج، الشخصيات، المتطلبات الوظيفية وغير الوظيفية |
-| [`docs/01-architecture.md`](docs/01-architecture.md) | المعمارية العامة، المكوّنات، تدفقات الطلبات، Docker Compose، الأمان |
-| [`docs/02-data-model.md`](docs/02-data-model.md) | نموذج البيانات الجديد وجرد جداول النظام القديم (53 جدولاً) |
-| [`docs/03-api.md`](docs/03-api.md) | عقود API للعملاء القدامى + واجهة الإدارة الجديدة |
-| [`docs/04-streaming.md`](docs/04-streaming.md) | محرك البث، FFmpeg، nginx-rtmp، موازنة الأحمال، المراقبة |
-| [`docs/05-migration.md`](docs/05-migration.md) | الترحيل من `xtream_iptvpro` وملف `config` القديم |
-| [`docs/06-roadmap.md`](docs/06-roadmap.md) | المراحل، معايير القبول، والمخرجات |
-| [`docs/07-legacy-inventory.md`](docs/07-legacy-inventory.md) | نتائج فحص المستودع الأصلي وملفات Releases |
-| [`docs/08-operations.md`](docs/08-operations.md) | التثبيت الإنتاجي، التحديث، النسخ الاحتياطي/الاستعادة، المراقبة، الأمان، واختبار الحمل |
+| Scope | Full phased replacement: admin panel + API + streaming engine + modern installer |
+| Backend | **Go** |
+| Frontend | **React / Next.js** |
+| Database | **MariaDB** |
+| Deployment | **Docker Compose** |
+| Compatibility | Xtream clients, M3U, XMLTV, Stalker/MAG, Enigma2, legacy database migration |
 
 ---
 
-## التشغيل السريع (Docker Compose)
-
-المتطلبات: Docker Engine + Docker Compose v2 فقط.
-
-```bash
-cp .env.example .env
-# عدّل الأسرار في .env قبل أي نشر حقيقي
-docker compose up -d --build
-```
-
-ثم:
-
-| الخدمة | العنوان |
-|---|---|
-| لوحة الإدارة | `http://localhost:8080/` (يحوّل إلى `/login`) |
-| تسجيل الدخول الافتراضي | `admin` / قيمة `BOOTSTRAP_ADMIN_PASSWORD` في `.env` |
-| `player_api.php` | `http://localhost:8080/player_api.php?username=...&password=...` |
-| `get.php` (M3U) | `http://localhost:8080/get.php?username=...&password=...&type=m3u_plus&output=m3u8` |
-| بث HLS | `http://localhost:8080/live/<user>/<pass>/<stream_id>.m3u8` |
-| فحص الصحة | `http://localhost:8080/healthz` و`/readyz` |
-
-> إذا كان المنفذ `8080` مستخدماً على الخادم، غيّر `EDGE_HTTP_PORT` و`PUBLIC_HTTP_PORT` معاً في `.env` (مثلاً `8090`) وأعد `docker compose up -d`. يجب أن يبقى `PUBLIC_HOST` هو عنوان الخادم الذي سيستخدمه العملاء.
-
-### خطوات أول اختبار بث
-
-1. من اللوحة: **التصنيفات** ← أنشئ تصنيفاً (مثلاً News / live).
-2. **الباقات (Bouquets)** ← أنشئ باقة وأضف إليها القناة.
-3. **الحزم** ← أنشئ حزمة (عدد اتصالات + المدة) واربط الباقة بها.
-4. **القنوات والبث** ← أضف قناة Live برابط مصدر (مثل `http://example.com/live.m3u8` أو ملف محلي داخل حاوية `streamd`) ثم اضغط **تشغيل**؛ سيستلم `streamd` الأمر عبر `/internal/streamd/desired` ويشغّل FFmpeg ويبث مقاطع HLS إلى مسار مشترك.
-5. **المشتركون** ← أنشئ مشتركاً واربطه بالحزمة (تُولَّد كلمة مرور إن لم تُدخل واحدة).
-6. شغّل الرابط في VLC أو أي عميل Xtream، وراقب **الجلسات النشطة** و**لوحة القيادة**.
-
-> ملاحظة: `streamd` يدير مصادر الشبكة (HTTP/HLS/RTMP) أو مسارات ملفات محلية داخل حاويته. أي مسار ملف محلي يجب أن يكون متاحاً داخل حاوية `streamd`.
-
-### اختيار ملفات الأفلام والمسلسلات من الخادم
-
-يمكن اختيار مصدر الفيلم أو حلقة المسلسل من ملفات موجودة على الخادم بدلاً من كتابة رابط، تماماً كما في Xtream UI:
-
-1. ضع ملفات الوسائط في مجلد على المضيف (افتراضياً `./media` بجوار `docker-compose.yml`)، ويُربَط هذا المجلد **للقراءة فقط** داخل حاوية `api` على `/media`.
-2. اضبط `MEDIA_ROOTS` في `.env` بصيغة `مفتاح=مسار[...]`، مثل `MEDIA_ROOTS=movies=/media/movies,series=/media/series` (أو ابقَ على `media=/media` لعرض كل المجلد). يمكن تقييد الامتدادات عبر `MEDIA_EXTENSIONS`.
-3. من اللوحة: **الأفلام (VOD)** أو نموذج إضافة حلقة في **المسلسلات** ← اضغط **اختيار من الخادم** ← تنقّل بين المجلدات واختر الملف. يُملأ حقل المصدر تلقائياً بصيغة `file://…` وتُضبط الصيغة والاسم من الملف.
-4. عند التشغيل عبر `/movie/<user>/<pass>/<id>.<ext>` أو `/series/<user>/<pass>/<id>.<ext>`: الملفات المحلية تُبَثّ مباشرةً من الـ API مع دعم `Range` و`HEAD` (بدون تحويل)، بينما الروابط البعيدة تُعيد التحويل `302` كما سابقاً. المتصفح يحصر الوصول داخل `MEDIA_ROOTS` ويرفض `..` وأي رابط رمزي يخرج خارج الجذر.
-
-### الترحيل من Xtream UI القديم
-
-أداة `cmd/migrate` تستورد قاعدة `xtream_iptvpro` دون تعديلها، مع تقرير dry-run افتراضي وتشغيل idempotent عبر `legacy_id`، وترقية كلمات المرور القديمة إلى Argon2id عند أول دخول ناجح:
-
-```bash
-# dry-run (لا يكتب شيئاً) — أضف --migrate-target لتطبيق migrations الهدف أولاً
-go run ./cmd/migrate --source-dsn "..." --target-dsn "..." --migrate-target --dry-run --report reports/migration.json
-# apply
-go run ./cmd/migrate --source-dsn "..." --target-dsn "..." --apply --source-label prod-2026-12
-# أو عبر Docker (بروفايل tools)
-docker compose --profile tools run --rm migrate --dry-run --report /reports/migration.json
-```
-
-التفاصيل الكاملة (خريطة التحويل، الصيغ المدعومة، المخاطر) في [`docs/05-migration.md`](docs/05-migration.md).
-
-### الأسرار والإعدادات
-
-كل شيء يُضبط عبر متغيرات البيئة في `.env` (انظر `.env.example`): كلمة مرور قاعدة البيانات، كلمة مرور المشرف الأولية، `INTERNAL_TOKEN` (بين `api` و`streamd`)، و`PUBLIC_HOST`/`PUBLIC_HTTP_PORT` (العنوان المُعلن لعملاء IPTV)، و`MEDIA_ROOTS`/`MEDIA_HOST_DIR`/`MEDIA_EXTENSIONS` لمكتبة الوسائط. القيم الافتراضية في `docker-compose.yml` **للتطوير فقط**.
-
-### التطوير المحلي بدون Docker
-
-```bash
-# API (يتطلب MariaDB 11.x)
-go run ./cmd/api
-# streamd (يتطلب ffmpeg في PATH)
-go run ./cmd/streamd
-# الواجهة
-cd web && npm install && npm run dev
-```
-
-المتغيرات المهمة: `API_ADDR`, `DB_DSN`, `MIGRATIONS_DIR`, `HLS_DIR`, `PUBLIC_HOST`, `PUBLIC_HTTP_PORT`, `INTERNAL_TOKEN`, `BOOTSTRAP_ADMIN_USER`, `BOOTSTRAP_ADMIN_PASSWORD`, `TRUSTED_PROXIES`, `MEDIA_ROOTS`, `MEDIA_EXTENSIONS` للـ API؛ و`API_URL`, `INTERNAL_TOKEN`, `HLS_DIR`, `FFMPEG_BIN`, `POLL_INTERVAL`, `HEARTBEAT_INTERVAL` لـ streamd.
-
-### الاختبارات
-
-```bash
-go test ./cmd/... ./internal/...        # وحدات Go
-go vet ./cmd/... ./internal/...         # تحليل ساكن
-# اختبار E2E كامل ضد MariaDB حقيقية (يُعيد تهيئة الجداول في قاعدة الاختبار):
-XTREAM_E2E_DSN="xtream:pass@tcp(127.0.0.1:3306)/xtream_test?parseTime=true&multiStatements=true&charset=utf8mb4" \
-  go test ./internal/api -run 'TestEndToEnd|TestGoldenLegacyContracts' -v
-# إعادة توليد ملفات العقد الذهبية بعد تغيير مقصود في الاستجابات:
-XTREAM_UPDATE_GOLDEN=1 XTREAM_E2E_DSN="..." \
-  go test ./internal/api -run TestGoldenLegacyContracts
-# اختبار ترحيل كامل (يفرّغ قاعدة الهدف؛ يتطلب نسخة قديمة وقاعدة هدف منفصلة):
-XTREAM_MIGRATE_SOURCE_DSN="..." XTREAM_MIGRATE_TARGET_DSN="..." \
-  go test ./internal/migrate -run TestRunIntegration -v
-# اختبار حمل ضد نشر يعمل (player_api + get.php):
-go run ./cmd/loadtest -base http://127.0.0.1:8080 \
-  -user demo_viewer -pass demo-pass-123 -mode mixed -concurrency 500 -duration 60s
-cd web && npm run build                 # بناء الواجهة
-```
-
-ما يغطيه اختبار E2E (`TestEndToEndPhase1/2/3/4`): تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، VOD/Series/EPG/XMLTV، الريسلر والتذاكر، تعدد السيرفرات والتليمتري، بروفايلات الترميز، MAG (`portal.php`) وEnigma2 (`enigma2.php`)، الحظر/Flood/مكافحة المشاركة، `/stream-auth/*` و`/metrics`، ودخول كلمات المرور القديمة (MD5/SHA/bcrypt/plain) مع ترقيتها إلى Argon2id. اختبار `TestEndToEndPhase4SecurityHardening` يغطي أعلام الكوكي، CSRF، غلاف الأخطاء، صلاحيات الأدوار، توكن المسارات الداخلية، ثقة `X-Forwarded-For`/`X-Real-IP`، تسريب المقاييس، والحقن/اجتياز المسارات. اختبار `TestEndToEndMediaSelection` يغطي متصفح ملفات الخادم (`/api/v1/media/roots` و`/api/v1/media/browse`)، رفض اجتياز المسارات، وبثّ VOD والحلقات المحلية مع `Range` و`HEAD`. اختبار `TestGoldenLegacyContracts` يثبّت شكل كل واجهات التوافق في `internal/api/testdata/golden/`. اختبار التكامل `TestRunIntegration` يغطي dry-run وapply وإعادة التشغيل idempotent للترحيل. أداة `cmd/loadtest` تقيس الإنتاجية (RPS) وزمن الاستجابة p50/p95/p99 وتوزيع أكواد الحالة.
-
----
-
-## الهيكل الحالي للمستودع
+## Repository Layout
 
 ```text
 xtream-rebuild/
 ├── cmd/
-│   ├── api/              # خادم HTTP: REST إداري + واجهات Xtream القديمة + /internal/streamd
-│   ├── loadtest/         # أداة اختبار حمل لعملاء player_api/get.php (RPS + كمون + أكواد حالة)
-│   ├── migrate/          # أداة ترحيل xtream_iptvpro (dry-run/apply/idempotent)
-│   └── streamd/          # Agent البث: polling للأهداف + heartbeat + إدارة عمليات FFmpeg/HLS
+│   ├── api/              # HTTP server: admin REST + legacy Xtream surfaces + /internal/streamd
+│   ├── loadtest/         # Load generator for player_api/get.php (RPS, latency percentiles, status mix)
+│   ├── migrate/          # Legacy xtream_iptvpro migration CLI (dry-run / apply / idempotent)
+│   └── streamd/          # Streaming agent: desired-state polling, heartbeats, FFmpeg/HLS supervision
 ├── internal/
-│   ├── api/              # المسارات، الوسائط (auth/CSRF/logging)، المعالجات
-│   ├── auth/             # Argon2id + توافق صيغ قديمة (bcrypt/md5/sha1/sha256/plain)، جلسات، رموز
-│   ├── domain/           # نماذج المجال
-│   ├── migrate/          # خطوات الترحيل والتقارير والتحويلات
-│   └── platform/         # config، db + migrations runner
-├── web/                  # Next.js 16 + React 19 + Tailwind v4 (واجهة إدارة عربية RTL)
-├── migrations/           # 0001_init.sql … 0004_phase4.sql (MariaDB 11.4)
-├── nginx/edge.conf       # نقطة الدخول: /api، /live، player_api.php، get.php، واجهة الويب
-├── nginx/rtmp.conf       # بروفايل rtmp الاختياري: nginx-rtmp + hooks المصادقة
-├── docs/                 # وثائق المرحلة 0 والمعمارية
+│   ├── api/              # Routes, middleware (auth/CSRF/logging), handlers, golden fixtures
+│   ├── auth/             # Argon2id + legacy hash compatibility, sessions, tokens
+│   ├── domain/           # Domain models
+│   ├── migrate/          # Migration pipeline, transforms, reports
+│   └── platform/         # Config loader, database + migration runner
+├── web/                  # Next.js 16 admin console (Arabic RTL, Tailwind v4, Lucide, Fontsource)
+├── migrations/           # 0001_init.sql ... 0004_phase4.sql (MariaDB 11.4)
+├── nginx/
+│   ├── edge.conf         # Public entry: /api, /live, /movie, /series, player_api.php, get.php, web UI
+│   └── rtmp.conf         # Optional rtmp profile: nginx-rtmp + auth hooks
+├── scripts/              # install.sh, update.sh, backup.sh, restore.sh
+├── docs/                 # Architecture, data model, API, streaming, migration, operations, go-live
 ├── Dockerfile.api
 ├── Dockerfile.migrate
 ├── Dockerfile.streamd
@@ -170,18 +210,274 @@ xtream-rebuild/
 └── .env.example
 ```
 
-### أبرز ما هو منجز (المراحل 1–3)
+---
 
-- **API إداري** (`/api/v1/...`): دخول/خروج/`me`، لوحة قيادة، تصنيفات، قنوات (CRUD + تشغيل/إيقاف + إسناد سيرفر/بروفايل ترميز/on-demand/أرشيف)، VOD/Series/EPG، **متصفح ملفات الخادم** (`/api/v1/media/roots` و`/api/v1/media/browse`) لاختيار مصادر الأفلام والحلقات وبثّها المحلي مع Range، باقات، حزم، مشتركون، سيرفرات مع تليمتري واختبار اتصال، ريسيلر وتذاكر، أدوار وصلاحيات، أجهزة MAG/Enigma2، حظر وأحداث أمنية، صحة، إعدادات، جلسات نشطة، سجلات تدقيق.
-- **أمان**: Argon2id، جلسات مشرفين مخزّنة كتجزئات SHA-256 مع كوكي `HttpOnly` + `SameSite=Lax`، إلزام `X-CSRF-Token` للطلبات غير GET عند المصادقة بالكوكي، صلاحيات أدوار، حظر IP/UA، حد Flood، مكافحة مشاركة الحساب، وتوكن داخلي لمسارات `/internal/*` و`/stream-auth/*`.
-- **توافق Xtream**: `player_api.php` كامل، `panel_api.php`، `get.php` (M3U/M3U Plus)، `xmltv.php`، تسليم `/live` و`/movie` و`/series` و`/timeshift`، `portal.php` (MAG/Stalker) و`enigma2.php`.
-- **البث**: `streamd` يستعلم API حسب السيرفر، يشغّل FFmpeg (نسخ أو ترميز وفق بروفايل)، يدعم on-demand وTV Archive، يعيد التشغيل بتراجع أسي، يوقف العمليات بأمان، ويرسل نبضات مع تليمتري السيرفر والعمليات. بروفايل `rtmp` اختياري لـ nginx-rtmp مع auth hooks.
-- **الواجهة**: عربية RTL بتصميم «غرفة عمليات البث» الحديث (Next.js 16 + Tailwind v4 + أيقونات Lucide): شريط جانبي مجمّع حسب الأقسام، شريط علوي ثابت مع مسار الصفحة، وضع فاتح/داكن بتبديل فوري يُحفظ في المتصفح دون وميض عند التحميل، ومُبدّل خطوط محلي (Cairo افتراضياً، Tajawal، IBM Plex Sans Arabic) مع خط IBM Plex Mono للمسارات والمعرّفات. تشمل الصفحات: لوحة قيادة، القنوات، التصنيفات، الباقات، الحزم، المشتركون، السيرفرات، الترميز، أجهزة MAG/Enigma2، الأمان، الصحة، الجلسات النشطة، الريسلر، التذاكر، ومتصفح ملفات الخادم في صفحات الأفلام والمسلسلات. الخطوط مضمّنة محلياً عبر Fontsource (لا تعتمد على Google Fonts أثناء البناء).
+## Quick Start
 
-### غير مشمول بعد (المرحلة 4)
+**Requirements:** Docker Engine and Docker Compose v2.
 
-- ~~أداة الترحيل من `xtream_iptvpro` مع dry-run~~ ✅ (جاهزة ومختبرة؛ اختبار نسخة حقيقية يتطلب نسخة DB القديمة).
-- ~~النسخ الاحتياطي/الاستعادة + cron، سكربت التثبيت الإنتاجي ووثائق النشر، اختبارات الحمل والأمان، واختبارات العقد (Golden)~~ ✅ (منجزة؛ يبقى التحقق النهائي على نسخة DB قديمة حقيقية وعلى الخادم).
-- القلب التلقائي للقنوات بين السيرفرات عند فشل السيرفر.
+```bash
+cp .env.example .env
+# Edit every secret in .env before any real deployment (DB passwords, admin password, INTERNAL_TOKEN)
+docker compose up -d --build
+```
 
-التفاصيل الكاملة في [`docs/06-roadmap.md`](docs/06-roadmap.md).
+Default endpoints once the stack is running:
+
+| Service | URL |
+|---|---|
+| Admin panel | `http://localhost:8080/` (redirects to `/login`) |
+| Default login | `admin` / value of `BOOTSTRAP_ADMIN_PASSWORD` in `.env` |
+| `player_api.php` | `http://localhost:8080/player_api.php?username=<user>&password=<pass>` |
+| `get.php` (M3U) | `http://localhost:8080/get.php?username=<user>&password=<pass>&type=m3u_plus&output=m3u8` |
+| Live HLS | `http://localhost:8080/live/<user>/<pass>/<stream_id>.m3u8` |
+| Health checks | `http://localhost:8080/healthz` and `/readyz` |
+
+> **Port conflict?** If port `8080` is already in use on the host, change both `EDGE_HTTP_PORT` and `PUBLIC_HTTP_PORT` in `.env` (for example to `8090`) and re-run `docker compose up -d`. `PUBLIC_HOST` must remain the address clients will use to reach the server.
+
+### First Stream Walkthrough
+
+1. In the admin panel, open **Categories** and create a category (e.g. `News / live`).
+2. Open **Bouquets** and create a bouquet, then add the channel to it.
+3. Open **Packages** and create a package (max connections + duration), linking the bouquet.
+4. Open **Streams** and add a live channel with a source URL (e.g. `http://example.com/live.m3u8` or a local file reachable inside `streamd`). Press **Start** — `streamd` receives the desired state, launches FFmpeg, and writes HLS segments to the shared volume.
+5. Open **Subscribers** and create a subscriber linked to the package (a password is generated if left empty).
+6. Play the stream URL in VLC or any Xtream-compatible player, then watch **Dashboard** and **Active Sessions**.
+
+> `streamd` handles network sources (HTTP/HLS/RTMP) and local file paths that exist **inside the `streamd` container**. Mount or copy local files accordingly.
+
+---
+
+## Admin Console
+
+The web UI lives in [`web/`](web) and is bundled into the Compose `web` service:
+
+- **Appearance:** light/dark toggle persisted as `xr-theme`; font selector persisted as `xr-font` (`cairo`, `tajawal`, `plex`); a small inline script applies both before first paint.
+- **Pages:** dashboard (auto-refresh every 5 seconds), streams, VOD, series, EPG, categories, bouquets, packages, subscribers, resellers, tickets, roles, servers, transcoding, MAG devices, Enigma2 devices, security, health, and active sessions.
+- **Fonts:** Cairo Variable, Tajawal, IBM Plex Sans Arabic, and IBM Plex Mono are bundled from `@fontsource` packages, so production builds do not require external font requests.
+
+---
+
+## Server-Side Media Library
+
+VOD movies and series episodes can use files stored on the server instead of remote URLs, mirroring the legacy Xtream UI workflow.
+
+1. Place media files in a host directory (default `./media` next to `docker-compose.yml`). It is mounted **read-only** into the `api` container at `/media`.
+2. Configure `MEDIA_ROOTS` in `.env` as `key=path[,key=path...]`, e.g. `MEDIA_ROOTS=movies=/media/movies,series=/media/series` (or keep `media=/media` to browse the whole mount). Optionally restrict extensions with `MEDIA_EXTENSIONS`.
+3. In the admin panel, open **VOD** or the add-episode form under **Series**, click **Pick from server**, browse the folders, and choose a file. The source field is filled with a `file://...` URI and the name/extension are derived from the file.
+4. Playback:
+   - Local files are streamed by the API with `Range` and `HEAD` support, without transcoding.
+   - Remote URLs keep the legacy `302` redirect behavior.
+   - The browser confines all paths to the configured roots and rejects `..` traversal or symlinks escaping the root.
+
+---
+
+## Migrating from Legacy Xtream UI
+
+`cmd/migrate` imports a legacy `xtream_iptvpro` database without modifying it. It defaults to a dry run, records runs in `migration_runs`, maps legacy IDs via `legacy_id` for idempotency, and upgrades legacy password hashes to Argon2id on the user's first successful login.
+
+```bash
+# Dry run (writes nothing) — add --migrate-target to apply target schema migrations first
+go run ./cmd/migrate --source-dsn "..." --target-dsn "..." --migrate-target --dry-run --report reports/migration.json
+
+# Apply
+go run ./cmd/migrate --source-dsn "..." --target-dsn "..." --apply --source-label prod-2026-12
+
+# Or through Docker (tools profile)
+docker compose --profile tools run --rm migrate --dry-run --report /reports/migration.json
+```
+
+For container-based migration, set `MIGRATE_SOURCE_DSN` in `.env` (see [`.env.example`](.env.example)) and review [`docs/05-migration.md`](docs/05-migration.md) and [`docs/09-go-live.md`](docs/09-go-live.md) for the full procedure, mapping rules, and pre-flight checklist.
+
+---
+
+## Configuration
+
+All configuration is supplied via environment variables in `.env`. The defaults in `docker-compose.yml` are **development placeholders only**.
+
+### Compose / Production Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DB_PASSWORD` | `change-me-db-password` | MariaDB application user password |
+| `DB_ROOT_PASSWORD` | `change-me-root-password` | MariaDB root password |
+| `BOOTSTRAP_ADMIN_USER` | `admin` | Initial admin username (created only when `staff_accounts` is empty) |
+| `BOOTSTRAP_ADMIN_PASSWORD` | `change-me-admin-password` | Initial admin password |
+| `INTERNAL_TOKEN` | `dev-internal-token` | Shared secret between `api`, `streamd`, and nginx hooks |
+| `PUBLIC_HOST` | `localhost` | Public host advertised in M3U / player API responses |
+| `PUBLIC_HTTP_PORT` | `8080` | Public HTTP port advertised to IPTV clients |
+| `EDGE_HTTP_PORT` | `8080` | Host port mapped to the nginx edge container |
+| `TRUSTED_PROXIES` | `172.16.0.0/12,127.0.0.0/8,::1/128` | CIDRs allowed to supply `X-Forwarded-For` / `X-Real-IP`; use `none` to ignore proxy headers |
+| `MEDIA_HOST_DIR` | `./media` | Host directory bind-mounted read-only at `/media` in `api` |
+| `MEDIA_ROOTS` | `media=/media` | Server-side media roots (`key=path[,key=path...]`) |
+| `MEDIA_EXTENSIONS` | built-in allow-list | Optional comma-separated media extensions shown and served |
+| `MIGRATE_SOURCE_DSN` | — | Legacy database DSN for the `migrate` tool |
+| `MIGRATE_TARGET_DSN` | Compose `db` service | Optional target DSN override for the `migrate` tool |
+| `STREAM_SERVER_ID` | `0` | Server row ID that `streamd` polls; `0` auto-registers/selects the agent's server |
+| `ON_DEMAND_IDLE_TIMEOUT` | `30s` | Idle timeout before an on-demand stream is stopped |
+| `MAX_STREAMS` | `0` | Per-agent stream cap (0 = unlimited) |
+| `RTMP_PORT` / `RTMP_HTTP_PORT` | `1935` / `8088` | Ports for the optional `rtmp` profile |
+
+### Direct API / `streamd` Variables (Local Development)
+
+| Variable | Default | Component |
+|---|---|---|
+| `API_ADDR` | `:8080` | Listen address for `api` |
+| `DB_DSN` | `xtream:xtream@tcp(127.0.0.1:3306)/xtream?...` | Database DSN for `api` |
+| `MIGRATIONS_DIR` | `migrations` | SQL migration directory |
+| `HLS_DIR` | `./data/hls` | Shared HLS output directory |
+| `API_URL` | `http://api:8080` | API base URL used by `streamd` |
+| `FFMPEG_BIN` | `ffmpeg` | FFmpeg binary used by `streamd` |
+| `POLL_INTERVAL` | `2s` | Desired-state polling interval for `streamd` |
+| `HEARTBEAT_INTERVAL` | `10s` | Heartbeat interval for `streamd` |
+| `SERVER_ID` | `0` | Server identity used by `streamd` outside Compose |
+
+---
+
+## Local Development
+
+### Without Docker
+
+```bash
+# API (requires MariaDB 11.x)
+go run ./cmd/api
+
+# Streaming agent (requires ffmpeg in PATH)
+go run ./cmd/streamd
+
+# Admin console
+cd web && npm install && npm run dev
+```
+
+### Make Targets
+
+```bash
+make up          # docker compose up -d --build
+make down        # docker compose down
+make build       # docker compose build
+make logs        # follow api and streamd logs
+make ps          # list Compose services
+make test        # go test ./cmd/... ./internal/...
+make vet         # go vet ./cmd/... ./internal/...
+make fmt         # gofmt -l -w cmd internal
+make web-dev     # Next.js dev server
+make loadtest    # run loadtest with configurable env vars
+```
+
+---
+
+## Testing and QA
+
+```bash
+# Go unit tests
+go test ./cmd/... ./internal/...
+
+# Static analysis
+go vet ./cmd/... ./internal/...
+
+# Full end-to-end suite against a real MariaDB (resets tables in the test database)
+XTREAM_E2E_DSN="xtream:pass@tcp(127.0.0.1:3306)/xtream_test?parseTime=true&multiStatements=true&charset=utf8mb4" \
+  go test ./internal/api -run 'TestEndToEnd|TestGoldenLegacyContracts' -v
+
+# Regenerate golden contract fixtures after an intentional response change
+XTREAM_UPDATE_GOLDEN=1 XTREAM_E2E_DSN="..." \
+  go test ./internal/api -run TestGoldenLegacyContracts
+
+# Full migration integration test (empties the target DB; requires a legacy copy and separate target DB)
+XTREAM_MIGRATE_SOURCE_DSN="..." XTREAM_MIGRATE_TARGET_DSN="..." \
+  go test ./internal/migrate -run TestRunIntegration -v
+
+# Load test against a running deployment (player_api + get.php)
+go run ./cmd/loadtest -base http://127.0.0.1:8080 \
+  -user demo_viewer -pass demo-pass-123 -mode mixed -concurrency 500 -duration 60s
+
+# Admin UI production build
+cd web && npm run build
+```
+
+### Test Coverage Summary
+
+| Area | Test / Tool | What It Covers |
+|---|---|---|
+| Core flows | `TestEndToEndPhase1/2/3/4` | Login + CSRF, CRUD for categories/streams/bouquets/packages/subscribers, start/stop commands, `desired`/`heartbeat` contract for `streamd`, `player_api.php` and `get.php` responses, `m3u8`/`.ts` delivery, connection limits, path traversal rejection, VOD/series/EPG/XMLTV, resellers/tickets, multi-server telemetry, transcoding profiles, MAG (`portal.php`) and Enigma2 (`enigma2.php`), blocking/flood/anti-sharing, `/stream-auth/*` and `/metrics`, legacy password login and rehash to Argon2id |
+| Security hardening | `TestEndToEndPhase4SecurityHardening` | Cookie flags, CSRF, error envelope, role permissions, internal route tokens, `X-Forwarded-For`/`X-Real-IP` trust, metrics exposure, injection and path traversal |
+| Media library | `TestEndToEndMediaSelection` | `/api/v1/media/roots` and `/api/v1/media/browse`, traversal rejection, local VOD/episode streaming with `Range` and `HEAD` |
+| Legacy contracts | `TestGoldenLegacyContracts` | Locks the wire format of all legacy compatibility surfaces in `internal/api/testdata/golden/` |
+| Migration | `TestRunIntegration` | Dry run, apply, rollback behavior, and idempotent re-runs |
+| Load | `cmd/loadtest` | Throughput (RPS), p50/p95/p99 latency, and status-code distribution |
+
+---
+
+## Operations
+
+Production scripts live in [`scripts/`](scripts):
+
+| Script | Usage | Description |
+|---|---|---|
+| `scripts/install.sh` | `sudo scripts/install.sh --host <HOST> --port <PORT>` | Generates secrets into `.env` when missing, builds images, starts the stack, waits for readiness |
+| `scripts/update.sh` | `scripts/update.sh [--skip-backup]` | Takes a safety backup, `git pull --ff-only`, rebuilds/restarts, waits for `/readyz` |
+| `scripts/backup.sh` | `scripts/backup.sh [--keep-days N]` | Writes `backups/<UTC timestamp>/{db.sql.gz,env.backup,SHA256SUMS,MANIFEST}` |
+| `scripts/restore.sh` | `scripts/restore.sh <backup-dir\|db.sql.gz> [--yes]` | Restores a database backup; interactive confirmation unless `--yes` |
+
+Recommended cron entry:
+
+```cron
+30 3 * * * cd /opt/xtream-rebuild && scripts/backup.sh >> backups/backup.log 2>&1
+```
+
+Key operational references:
+
+- Production install, update, backup/restore, monitoring, security, and load testing: [`docs/08-operations.md`](docs/08-operations.md)
+- Go-live checklist (deploy, media verification, real migration, backup cron): [`docs/09-go-live.md`](docs/09-go-live.md)
+
+---
+
+## Documentation
+
+Detailed project documentation is maintained in [`docs/`](docs) (written in Arabic):
+
+| Document | Contents |
+|---|---|
+| [`docs/00-spec.md`](docs/00-spec.md) | Product scope, personas, functional and non-functional requirements |
+| [`docs/01-architecture.md`](docs/01-architecture.md) | Architecture, components, request flows, Docker Compose, security |
+| [`docs/02-data-model.md`](docs/02-data-model.md) | New data model and inventory of the 53 legacy tables |
+| [`docs/03-api.md`](docs/03-api.md) | Legacy client API contracts + administrative REST API |
+| [`docs/04-streaming.md`](docs/04-streaming.md) | Streaming engine, FFmpeg, nginx-rtmp, load balancing, monitoring |
+| [`docs/05-migration.md`](docs/05-migration.md) | Migration from `xtream_iptvpro` and the legacy `config` file |
+| [`docs/06-roadmap.md`](docs/06-roadmap.md) | Phases, acceptance criteria, and deliverables |
+| [`docs/07-legacy-inventory.md`](docs/07-legacy-inventory.md) | Findings from auditing the original repository and release binaries |
+| [`docs/08-operations.md`](docs/08-operations.md) | Production installation, updates, backup/restore, monitoring, security, load testing |
+| [`docs/09-go-live.md`](docs/09-go-live.md) | Go-live checklist for deployment, media setup, and real migration |
+
+---
+
+## Roadmap and Known Gaps
+
+Completed:
+
+- [x] Phase 0–4 architecture, backend API, streaming agent, admin console
+- [x] Legacy client compatibility (Xtream, M3U, XMLTV, MAG/Stalker, Enigma2)
+- [x] Server-side media browser with `Range`/`HEAD` local streaming
+- [x] Migration tool with dry-run, apply, idempotency, and reports
+- [x] Production scripts, operations docs, backup/restore, go-live checklist
+- [x] Golden contract tests, security hardening tests, load-testing CLI
+- [x] Modern Arabic RTL admin UI with dark mode and font selector
+
+Not yet completed:
+
+- [ ] Automatic channel failover between servers when an upstream server fails
+- [ ] End-to-end validation against a real legacy database copy
+- [ ] Live deployment verification on the production server
+- [ ] (Optional) Wire Redis-backed caching/presence where beneficial
+
+Full phase details are in [`docs/06-roadmap.md`](docs/06-roadmap.md).
+
+---
+
+## Project Principles
+
+1. **Clean-room:** no legacy obfuscated PHP (`goto`/ionCube) and no legacy binaries (PHP 7.2.3, nginx 1.14/1.16, old FFmpeg) are reused. Only behavioral specifications are extracted and the code is written from scratch.
+2. **Client compatibility first:** the response shapes of `player_api.php`, `get.php`, `xmltv.php`, and `portal.php` are the fixed contract — not the legacy database schema.
+3. **Secure by default:** modern password hashing, fine-grained permissions, secrets outside source code, no hard-coded XOR keys, and no injectable shell commands.
+4. **Observability and recovery:** every streaming process has state, heartbeats, and resource limits; every administrative change is written to the audit log.
+5. **Vertical slices:** each phase produces an end-to-end, testable capability.
