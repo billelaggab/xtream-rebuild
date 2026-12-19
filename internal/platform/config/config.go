@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -22,6 +23,13 @@ type Config struct {
 	// (X-Forwarded-For / X-Real-IP). Defaults to loopback only; set
 	// TRUSTED_PROXIES=none to ignore proxy headers entirely.
 	TrustedProxies []string
+	// MediaRoots maps a short root key (used by the admin file browser) to a
+	// directory on the server that holds VOD / series media files. Configured
+	// with MEDIA_ROOTS (e.g. "movies=/media/movies,series=/media/series").
+	MediaRoots map[string]string
+	// MediaExtensions lists the allowed media file extensions (without dots,
+	// lower case) shown in the file browser. Configured with MEDIA_EXTENSIONS.
+	MediaExtensions []string
 }
 
 func Load() Config {
@@ -37,7 +45,63 @@ func Load() Config {
 		BootstrapAdminPassword: env("BOOTSTRAP_ADMIN_PASSWORD", "admin"),
 		SessionTTL:             24 * time.Hour,
 		TrustedProxies:         trustedProxyList(),
+		MediaRoots:             mediaRootList(),
+		MediaExtensions:        mediaExtensionList(),
 	}
+}
+
+// DefaultMediaExtensions is the fallback allow-list of media file extensions
+// shown by the server-side file browser when MEDIA_EXTENSIONS is unset.
+var DefaultMediaExtensions = []string{
+	"mp4", "m4v", "mkv", "avi", "mov", "webm", "ts", "m2ts", "mpg", "mpeg",
+	"wmv", "flv", "ogv", "3gp", "mp3", "m4a", "aac", "flac", "ogg", "wav",
+}
+
+func mediaRootList() map[string]string {
+	raw := strings.TrimSpace(os.Getenv("MEDIA_ROOTS"))
+	if raw == "" {
+		raw = "media=" + env("MEDIA_DIR", "./data/media")
+	}
+	out := make(map[string]string)
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, path, ok := strings.Cut(part, "=")
+		if !ok {
+			key = filepath.Base(strings.TrimRight(part, `/\`))
+			path = part
+		}
+		key = strings.TrimSpace(key)
+		path = strings.TrimSpace(path)
+		if key == "" || path == "" {
+			continue
+		}
+		out[key] = path
+	}
+	return out
+}
+
+func mediaExtensionList() []string {
+	raw := strings.TrimSpace(os.Getenv("MEDIA_EXTENSIONS"))
+	if raw == "" {
+		return append([]string(nil), DefaultMediaExtensions...)
+	}
+	out := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		ext := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(part), "."))
+		if ext == "" || seen[ext] {
+			continue
+		}
+		seen[ext] = true
+		out = append(out, ext)
+	}
+	if len(out) == 0 {
+		return append([]string(nil), DefaultMediaExtensions...)
+	}
+	return out
 }
 
 func trustedProxyList() []string {

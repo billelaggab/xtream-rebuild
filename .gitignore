@@ -24,6 +24,7 @@ coverage.out
 
 # Data / runtime
 data/
+media/
 tmp/
 logs/
 reports/

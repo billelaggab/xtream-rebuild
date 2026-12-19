@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import type { Category, VOD } from "@/lib/types";
+import MediaBrowser from "@/components/MediaBrowser";
+import type { Category, MediaEntry, VOD } from "@/lib/types";
 
 export default function VODPage() {
   const [items, setItems] = useState<VOD[]>([]);
@@ -18,6 +19,16 @@ export default function VODPage() {
   const [container, setContainer] = useState("mp4");
   const [releaseDate, setReleaseDate] = useState("");
   const [plot, setPlot] = useState("");
+  const [browserOpen, setBrowserOpen] = useState(false);
+
+  function pickMedia(entry: MediaEntry) {
+    if (entry.source_url) setSourceUrl(entry.source_url);
+    if (entry.extension) setContainer(entry.extension);
+    if (!name.trim()) {
+      setName(entry.name.replace(/\.[^.]+$/, ""));
+    }
+    setNotice(`تم اختيار الملف «${entry.name}» من الخادم`);
+  }
 
   const load = useCallback(async () => {
     try {
@@ -114,9 +125,24 @@ export default function VODPage() {
             ))}
           </select>
         </div>
-        <div>
-          <label className="label">رابط المصدر</label>
-          <input className="input" dir="ltr" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} required />
+        <div className="sm:col-span-2">
+          <label className="label">رابط المصدر أو ملف من الخادم</label>
+          <div className="flex gap-2">
+            <input
+              className="input min-w-0 flex-1"
+              dir="ltr"
+              value={sourceUrl}
+              onChange={(e) => setSourceUrl(e.target.value)}
+              placeholder="http://... أو اختر ملفاً من الخادم"
+              required
+            />
+            <button type="button" className="btn-ghost shrink-0" onClick={() => setBrowserOpen(true)}>
+              اختيار من الخادم
+            </button>
+          </div>
+          {sourceUrl.startsWith("file:") && (
+            <p className="mt-1 text-xs text-emerald-600">ملف محلي على الخادم — يُبَث مباشرةً عبر /movie/ دون تحويل.</p>
+          )}
         </div>
         <div>
           <label className="label">رابط الشعار</label>
@@ -130,7 +156,7 @@ export default function VODPage() {
           <label className="label">تاريخ الإصدار</label>
           <input className="input" dir="ltr" value={releaseDate} onChange={(e) => setReleaseDate(e.target.value)} placeholder="2024-01-01" />
         </div>
-        <div className="sm:col-span-2">
+        <div>
           <label className="label">القصة</label>
           <input className="input" value={plot} onChange={(e) => setPlot(e.target.value)} />
         </div>
@@ -189,6 +215,13 @@ export default function VODPage() {
           </table>
         </div>
       </div>
+
+      <MediaBrowser
+        open={browserOpen}
+        title="اختيار ملف الفيلم من الخادم"
+        onClose={() => setBrowserOpen(false)}
+        onSelect={pickMedia}
+      />
     </div>
   );
 }

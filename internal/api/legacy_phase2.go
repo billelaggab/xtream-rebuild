@@ -586,6 +586,9 @@ func (s *Server) handleMoviePlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if s.serveLocalSource(w, r, sourceURL) {
+		return
+	}
 	http.Redirect(w, r, sourceURL, http.StatusFound)
 }
 
@@ -632,6 +635,9 @@ WHERE e.id = ? AND e.enabled = 1 AND se.enabled = 1`, episodeID).Scan(&seriesID,
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if s.serveLocalSource(w, r, sourceURL) {
+		return
+	}
 	http.Redirect(w, r, sourceURL, http.StatusFound)
 }
 

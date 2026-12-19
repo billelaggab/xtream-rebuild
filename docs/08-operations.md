@@ -32,6 +32,33 @@ scripts/update.sh --skip-backup
 - عند بدء `api` تُطبَّق تلقائياً ملفات `migrations/` الجديدة.
 - إن فشل التحديث: `scripts/restore.sh backups/<timestamp> --yes` ثم `git checkout <previous-tag>` و`docker compose up -d --build`.
 
+### مكتبة الوسائط واختيار ملفات VOD والمسلسلات من الخادم
+
+بدلاً من إدخال رابط المصدر يدوياً، يمكن اختيار ملف الفيلم أو الحلقة من مجلدات على الخادم:
+
+```env
+# .env
+MEDIA_HOST_DIR=./media                       # مجلد المضيف الذي يُربط للقراءة فقط على /media
+MEDIA_ROOTS=movies=/media/movies,series=/media/series
+# MEDIA_EXTENSIONS=mp4,mkv,avi,mov,webm,ts,mp3
+```
+
+```bash
+cd /opt/xtream-rebuild
+mkdir -p media/movies media/series
+# ضع الملفات ثم تأكد أن مستخدم الحاوية (uid 10001) يستطيع قراءتها
+sudo chmod -R a+rX media
+docker compose up -d api
+```
+
+- الربط في `docker-compose.yml` للقراءة فقط: `${MEDIA_HOST_DIR:-./media}:/media:ro`؛ الـ API لا يكتب في مكتبة الوسائط أبداً.
+- `MEDIA_ROOTS` بصيغة `مفتاح=مسار` مفصولة بفواصل (المسارات داخل حاوية `api`). إن كان المسار الافتراضي `media=/media` يعرض كل المجلد.
+- من اللوحة: صفحة **الأفلام (VOD)** أو نموذج **إضافة حلقة** ← زر **اختيار من الخادم** ← تصفّح واختر ملفاً. يُخزَّن المصدر كـ `file:///...` وتُضبط الصيغة والاسم تلقائياً.
+- البث المحلي يمر عبر `/movie/<user>/<pass>/<id>.<ext>` و`/series/<user>/<pass>/<id>.<ext>` مع دعم `Range` و`HEAD` (مناسب للمشغلات التي تقدّم/تؤخّر). الروابط البعيدة تبقى تُعيد `302`.
+- الأمان: المتصفح يرفض `..` والمسارات المطلقة، ويستبعد أي رابط رمزي (symlink) يشير خارج `MEDIA_ROOTS`؛ كما يُتحقق من الاحتواء بعد `EvalSymlinks` عند البث. لا تضع مجلدات نظام حساسة ضمن `MEDIA_ROOTS`، ولا تضف إلا امتدادات الوسائط المطلوبة في `MEDIA_EXTENSIONS`.
+- الملفات الكبيرة تُبَثّ بدون تخزين مؤقت (`proxy_buffering off`) وبمهلة قراءة 300 ثانية في `nginx/edge.conf`. إن كنت تستخدم حافة أمامية أخرى فاسمح بـ `Range` وارفع مهلة القراءة للمسارات `/movie/` و`/series/`.
+- للتحقق: `curl -s http://127.0.0.1:8080/api/v1/media/roots -H "Authorization: Bearer <token>"` أو `curl -r 0-1023 -I http://.../movie/<user>/<pass>/<id>.mp4`.
+
 ### HTTPS (اختياري عبر Reverse Proxy خارجي)
 
 ضع Caddy/Nginx/Traefik أمام منفذ الحافة `EDGE_HTTP_PORT` مع شهادة TLS، ومرّر الرؤوس `Host` و`X-Real-IP`/`X-Forwarded-For`. `nginx/edge.conf` يعيد كتابة `X-Real-IP` بعنوان العميل الحقيقي، و`docker-compose.yml` يضبط `TRUSTED_PROXIES` افتراضياً على نطاقات Docker الخاصة وloopback. إن أضفت Proxy خارجياً أمام الحافة فحدّد شبكته/عنوانه في `TRUSTED_PROXIES`، وإن وصل العملاء إلى API مباشرة دون Proxy فاضبط `TRUSTED_PROXIES=none`. لا تُثق برؤوس الوكيل من شبكة غير موثوقة، وحدّد منفذ 8080 على `127.0.0.1` عبر `EDGE_HTTP_PORT=127.0.0.1:8080:8080` في override عند الحاجة.
@@ -152,4 +179,6 @@ docker compose --profile tools run --rm migrate --source-dsn "..." --apply --sou
 | لوحة الإدارة لا تفتح | تحقق من `EDGE_HTTP_PORT` وتطابق `PUBLIC_HTTP_PORT` و`PUBLIC_HOST` |
 | بث Live لا يبدأ | `docker compose logs streamd api`؛ تحقق من `FFMPEG_BIN` ووصول `streamd` لمصدر القناة و`HLS_DIR` المشترك |
 | عملاء MAG لا يتصلون | تحقق من `/portal.php` عبر الحافة و`PUBLIC_HOST`؛ التوكن يُصدر عند Handshake |
+| اختيار من الخادم يعرض "لا توجد مجلدات وسائط" | تحقق من `MEDIA_ROOTS` ووجود المجلدات داخل حاوية `api` (`docker compose exec api ls -la /media`) وصلاحيات القراءة |
+| فيلم/حلقة محلية ترجع 404 أو 403 | تأكد أن الملف داخل أحد `MEDIA_ROOTS` وأن امتداده ضمن `MEDIA_EXTENSIONS` وأنه ليس symlink خارج الجذر؛ راجع `docker compose logs api` |
 | استعادة فشلت | تحقق من `SHA256SUMS` وأن الحاوية `db` تعمل وصلاحيات القرص؛ أعد المحاولة دون حذف النسخة |

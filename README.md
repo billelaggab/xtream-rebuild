@@ -2,7 +2,7 @@
 
 إعادة بناء حديثة (Clean-room) لمنظومة **Xtream UI / Xtream Codes Reborn** مع الحفاظ على توافق كامل مع العملاء القدامى.
 
-> **الحالة:** المراحل 0–4 **منجزة ومختبرة محلياً** (التحقق النهائي على نسخة DB قديمة حقيقية مؤجّل حتى توفر الخادم): لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. يشمل ذلك توافق العملاء (`player_api.php`، `get.php`، `xmltv.php`، `portal.php` لـ MAG، `enigma2.php`)، VOD/Series/EPG، لوحة الإدارة الكاملة ومنطقة الريسلر، تعدد سيرفرات LB مع تليمتري، بروفايلات ترميز، on-demand، TV Archive/timeshift، أمان (حظر IP/UA، Flood، مكافحة المشاركة، ثقة `X-Forwarded-For` محدودة بالوسطاء الموثوقين)، `/metrics` + لوحة صحة، أداة الترحيل `cmd/migrate` (dry-run/apply/idempotent/ترقية كلمات المرور إلى Argon2id)، سكربتات النسخ الاحتياطي/الاستعادة/التثبيت/التحديث، اختبارات عقد Golden لكل واجهات التوافق، واختبارات أمان وحمل (`cmd/loadtest`) — انظر [`docs/05-migration.md`](docs/05-migration.md)، [`docs/06-roadmap.md`](docs/06-roadmap.md) و[`docs/08-operations.md`](docs/08-operations.md).
+> **الحالة:** المراحل 0–4 **منجزة ومختبرة محلياً** (التحقق النهائي على نسخة DB قديمة حقيقية مؤجّل حتى توفر الخادم): لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. يشمل ذلك توافق العملاء (`player_api.php`، `get.php`، `xmltv.php`، `portal.php` لـ MAG، `enigma2.php`)، VOD/Series/EPG مع **متصفح ملفات من الخادم** لاختيار أفلام VOD وحلقات المسلسلات وبثّها محلياً بدعم Range، لوحة الإدارة الكاملة ومنطقة الريسلر، تعدد سيرفرات LB مع تليمتري، بروفايلات ترميز، on-demand، TV Archive/timeshift، أمان (حظر IP/UA، Flood، مكافحة المشاركة، ثقة `X-Forwarded-For` محدودة بالوسطاء الموثوقين)، `/metrics` + لوحة صحة، أداة الترحيل `cmd/migrate` (dry-run/apply/idempotent/ترقية كلمات المرور إلى Argon2id)، سكربتات النسخ الاحتياطي/الاستعادة/التثبيت/التحديث، اختبارات عقد Golden لكل واجهات التوافق، واختبارات أمان وحمل (`cmd/loadtest`) — انظر [`docs/05-migration.md`](docs/05-migration.md)، [`docs/06-roadmap.md`](docs/06-roadmap.md) و[`docs/08-operations.md`](docs/08-operations.md).
 
 ---
 
@@ -77,6 +77,15 @@ docker compose up -d --build
 
 > ملاحظة: `streamd` يدير مصادر الشبكة (HTTP/HLS/RTMP) أو مسارات ملفات محلية داخل حاويته. أي مسار ملف محلي يجب أن يكون متاحاً داخل حاوية `streamd`.
 
+### اختيار ملفات الأفلام والمسلسلات من الخادم
+
+يمكن اختيار مصدر الفيلم أو حلقة المسلسل من ملفات موجودة على الخادم بدلاً من كتابة رابط، تماماً كما في Xtream UI:
+
+1. ضع ملفات الوسائط في مجلد على المضيف (افتراضياً `./media` بجوار `docker-compose.yml`)، ويُربَط هذا المجلد **للقراءة فقط** داخل حاوية `api` على `/media`.
+2. اضبط `MEDIA_ROOTS` في `.env` بصيغة `مفتاح=مسار[...]`، مثل `MEDIA_ROOTS=movies=/media/movies,series=/media/series` (أو ابقَ على `media=/media` لعرض كل المجلد). يمكن تقييد الامتدادات عبر `MEDIA_EXTENSIONS`.
+3. من اللوحة: **الأفلام (VOD)** أو نموذج إضافة حلقة في **المسلسلات** ← اضغط **اختيار من الخادم** ← تنقّل بين المجلدات واختر الملف. يُملأ حقل المصدر تلقائياً بصيغة `file://…` وتُضبط الصيغة والاسم من الملف.
+4. عند التشغيل عبر `/movie/<user>/<pass>/<id>.<ext>` أو `/series/<user>/<pass>/<id>.<ext>`: الملفات المحلية تُبَثّ مباشرةً من الـ API مع دعم `Range` و`HEAD` (بدون تحويل)، بينما الروابط البعيدة تُعيد التحويل `302` كما سابقاً. المتصفح يحصر الوصول داخل `MEDIA_ROOTS` ويرفض `..` وأي رابط رمزي يخرج خارج الجذر.
+
 ### الترحيل من Xtream UI القديم
 
 أداة `cmd/migrate` تستورد قاعدة `xtream_iptvpro` دون تعديلها، مع تقرير dry-run افتراضي وتشغيل idempotent عبر `legacy_id`، وترقية كلمات المرور القديمة إلى Argon2id عند أول دخول ناجح:
@@ -94,7 +103,7 @@ docker compose --profile tools run --rm migrate --dry-run --report /reports/migr
 
 ### الأسرار والإعدادات
 
-كل شيء يُضبط عبر متغيرات البيئة في `.env` (انظر `.env.example`): كلمة مرور قاعدة البيانات، كلمة مرور المشرف الأولية، `INTERNAL_TOKEN` (بين `api` و`streamd`)، و`PUBLIC_HOST`/`PUBLIC_HTTP_PORT` (العنوان المُعلن لعملاء IPTV). القيم الافتراضية في `docker-compose.yml` **للتطوير فقط**.
+كل شيء يُضبط عبر متغيرات البيئة في `.env` (انظر `.env.example`): كلمة مرور قاعدة البيانات، كلمة مرور المشرف الأولية، `INTERNAL_TOKEN` (بين `api` و`streamd`)، و`PUBLIC_HOST`/`PUBLIC_HTTP_PORT` (العنوان المُعلن لعملاء IPTV)، و`MEDIA_ROOTS`/`MEDIA_HOST_DIR`/`MEDIA_EXTENSIONS` لمكتبة الوسائط. القيم الافتراضية في `docker-compose.yml` **للتطوير فقط**.
 
 ### التطوير المحلي بدون Docker
 
@@ -107,7 +116,7 @@ go run ./cmd/streamd
 cd web && npm install && npm run dev
 ```
 
-المتغيرات المهمة: `API_ADDR`, `DB_DSN`, `MIGRATIONS_DIR`, `HLS_DIR`, `PUBLIC_HOST`, `PUBLIC_HTTP_PORT`, `INTERNAL_TOKEN`, `BOOTSTRAP_ADMIN_USER`, `BOOTSTRAP_ADMIN_PASSWORD`, `TRUSTED_PROXIES` للـ API؛ و`API_URL`, `INTERNAL_TOKEN`, `HLS_DIR`, `FFMPEG_BIN`, `POLL_INTERVAL`, `HEARTBEAT_INTERVAL` لـ streamd.
+المتغيرات المهمة: `API_ADDR`, `DB_DSN`, `MIGRATIONS_DIR`, `HLS_DIR`, `PUBLIC_HOST`, `PUBLIC_HTTP_PORT`, `INTERNAL_TOKEN`, `BOOTSTRAP_ADMIN_USER`, `BOOTSTRAP_ADMIN_PASSWORD`, `TRUSTED_PROXIES`, `MEDIA_ROOTS`, `MEDIA_EXTENSIONS` للـ API؛ و`API_URL`, `INTERNAL_TOKEN`, `HLS_DIR`, `FFMPEG_BIN`, `POLL_INTERVAL`, `HEARTBEAT_INTERVAL` لـ streamd.
 
 ### الاختبارات
 
@@ -129,7 +138,7 @@ go run ./cmd/loadtest -base http://127.0.0.1:8080 \
 cd web && npm run build                 # بناء الواجهة
 ```
 
-ما يغطيه اختبار E2E (`TestEndToEndPhase1/2/3/4`): تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، VOD/Series/EPG/XMLTV، الريسلر والتذاكر، تعدد السيرفرات والتليمتري، بروفايلات الترميز، MAG (`portal.php`) وEnigma2 (`enigma2.php`)، الحظر/Flood/مكافحة المشاركة، `/stream-auth/*` و`/metrics`، ودخول كلمات المرور القديمة (MD5/SHA/bcrypt/plain) مع ترقيتها إلى Argon2id. اختبار `TestEndToEndPhase4SecurityHardening` يغطي أعلام الكوكي، CSRF، غلاف الأخطاء، صلاحيات الأدوار، توكن المسارات الداخلية، ثقة `X-Forwarded-For`/`X-Real-IP`، تسريب المقاييس، والحقن/اجتياز المسارات. اختبار `TestGoldenLegacyContracts` يثبّت شكل كل واجهات التوافق في `internal/api/testdata/golden/`. اختبار التكامل `TestRunIntegration` يغطي dry-run وapply وإعادة التشغيل idempotent للترحيل. أداة `cmd/loadtest` تقيس الإنتاجية (RPS) وزمن الاستجابة p50/p95/p99 وتوزيع أكواد الحالة.
+ما يغطيه اختبار E2E (`TestEndToEndPhase1/2/3/4`): تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، VOD/Series/EPG/XMLTV، الريسلر والتذاكر، تعدد السيرفرات والتليمتري، بروفايلات الترميز، MAG (`portal.php`) وEnigma2 (`enigma2.php`)، الحظر/Flood/مكافحة المشاركة، `/stream-auth/*` و`/metrics`، ودخول كلمات المرور القديمة (MD5/SHA/bcrypt/plain) مع ترقيتها إلى Argon2id. اختبار `TestEndToEndPhase4SecurityHardening` يغطي أعلام الكوكي، CSRF، غلاف الأخطاء، صلاحيات الأدوار، توكن المسارات الداخلية، ثقة `X-Forwarded-For`/`X-Real-IP`، تسريب المقاييس، والحقن/اجتياز المسارات. اختبار `TestEndToEndMediaSelection` يغطي متصفح ملفات الخادم (`/api/v1/media/roots` و`/api/v1/media/browse`)، رفض اجتياز المسارات، وبثّ VOD والحلقات المحلية مع `Range` و`HEAD`. اختبار `TestGoldenLegacyContracts` يثبّت شكل كل واجهات التوافق في `internal/api/testdata/golden/`. اختبار التكامل `TestRunIntegration` يغطي dry-run وapply وإعادة التشغيل idempotent للترحيل. أداة `cmd/loadtest` تقيس الإنتاجية (RPS) وزمن الاستجابة p50/p95/p99 وتوزيع أكواد الحالة.
 
 ---
 
@@ -163,11 +172,11 @@ xtream-rebuild/
 
 ### أبرز ما هو منجز (المراحل 1–3)
 
-- **API إداري** (`/api/v1/...`): دخول/خروج/`me`، لوحة قيادة، تصنيفات، قنوات (CRUD + تشغيل/إيقاف + إسناد سيرفر/بروفايل ترميز/on-demand/أرشيف)، VOD/Series/EPG، باقات، حزم، مشتركون، سيرفرات مع تليمتري واختبار اتصال، ريسيلر وتذاكر، أدوار وصلاحيات، أجهزة MAG/Enigma2، حظر وأحداث أمنية، صحة، إعدادات، جلسات نشطة، سجلات تدقيق.
+- **API إداري** (`/api/v1/...`): دخول/خروج/`me`، لوحة قيادة، تصنيفات، قنوات (CRUD + تشغيل/إيقاف + إسناد سيرفر/بروفايل ترميز/on-demand/أرشيف)، VOD/Series/EPG، **متصفح ملفات الخادم** (`/api/v1/media/roots` و`/api/v1/media/browse`) لاختيار مصادر الأفلام والحلقات وبثّها المحلي مع Range، باقات، حزم، مشتركون، سيرفرات مع تليمتري واختبار اتصال، ريسيلر وتذاكر، أدوار وصلاحيات، أجهزة MAG/Enigma2، حظر وأحداث أمنية، صحة، إعدادات، جلسات نشطة، سجلات تدقيق.
 - **أمان**: Argon2id، جلسات مشرفين مخزّنة كتجزئات SHA-256 مع كوكي `HttpOnly` + `SameSite=Lax`، إلزام `X-CSRF-Token` للطلبات غير GET عند المصادقة بالكوكي، صلاحيات أدوار، حظر IP/UA، حد Flood، مكافحة مشاركة الحساب، وتوكن داخلي لمسارات `/internal/*` و`/stream-auth/*`.
 - **توافق Xtream**: `player_api.php` كامل، `panel_api.php`، `get.php` (M3U/M3U Plus)، `xmltv.php`، تسليم `/live` و`/movie` و`/series` و`/timeshift`، `portal.php` (MAG/Stalker) و`enigma2.php`.
 - **البث**: `streamd` يستعلم API حسب السيرفر، يشغّل FFmpeg (نسخ أو ترميز وفق بروفايل)، يدعم on-demand وTV Archive، يعيد التشغيل بتراجع أسي، يوقف العمليات بأمان، ويرسل نبضات مع تليمتري السيرفر والعمليات. بروفايل `rtmp` اختياري لـ nginx-rtmp مع auth hooks.
-- **الواجهة**: عربية RTL: لوحة قيادة، القنوات، التصنيفات، الباقات، الحزم، المشتركون، السيرفرات، الترميز، أجهزة MAG/Enigma2، الأمان، الصحة، الجلسات النشطة، الريسلر، التذاكر.
+- **الواجهة**: عربية RTL: لوحة قيادة، القنوات، التصنيفات، الباقات، الحزم، المشتركون، السيرفرات، الترميز، أجهزة MAG/Enigma2، الأمان، الصحة، الجلسات النشطة، الريسلر، التذاكر، ومتصفح ملفات الخادم في صفحات الأفلام والمسلسلات.
 
 ### غير مشمول بعد (المرحلة 4)
 

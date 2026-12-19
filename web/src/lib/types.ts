@@ -121,6 +121,29 @@ export type Subscriber = {
   notes?: string;
 };
 
+export type MediaRoot = {
+  key: string;
+  label: string;
+  path: string;
+};
+
+export type MediaEntry = {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  mod_time: string;
+  extension?: string;
+  source_url?: string;
+};
+
+export type MediaListing = {
+  root: string;
+  path: string;
+  entries: MediaEntry[];
+  truncated: boolean;
+};
+
 export type VOD = {
   id: number;
   name: string;

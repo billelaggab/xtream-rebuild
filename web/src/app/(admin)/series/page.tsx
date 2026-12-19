@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import type { Category, Series } from "@/lib/types";
+import MediaBrowser from "@/components/MediaBrowser";
+import type { Category, MediaEntry, Series } from "@/lib/types";
 
 export default function SeriesPage() {
   const [items, setItems] = useState<Series[]>([]);
@@ -23,6 +24,17 @@ export default function SeriesPage() {
   const [epNumber, setEpNumber] = useState("1");
   const [epTitle, setEpTitle] = useState("");
   const [epUrl, setEpUrl] = useState("");
+  const [epContainer, setEpContainer] = useState("mp4");
+  const [browserOpen, setBrowserOpen] = useState(false);
+
+  function pickEpisodeMedia(entry: MediaEntry) {
+    if (entry.source_url) setEpUrl(entry.source_url);
+    if (entry.extension) setEpContainer(entry.extension);
+    if (!epTitle.trim()) {
+      setEpTitle(entry.name.replace(/\.[^.]+$/, ""));
+    }
+    setNotice(`تم اختيار ملف الحلقة «${entry.name}» من الخادم`);
+  }
 
   const load = useCallback(async () => {
     try {
@@ -136,10 +148,12 @@ export default function SeriesPage() {
           episode_num: Number(epNumber) || 1,
           title: epTitle,
           source_url: epUrl,
+          container_extension: epContainer || "mp4",
         },
       });
       setEpTitle("");
       setEpUrl("");
+      setEpContainer("mp4");
       setEpNumber(String((Number(epNumber) || 1) + 1));
       setNotice("تمت إضافة الحلقة");
       await open(selected.id);
@@ -324,13 +338,30 @@ export default function SeriesPage() {
                 <label className="label">رقم الحلقة</label>
                 <input className="input" type="number" min={1} value={epNumber} onChange={(e) => setEpNumber(e.target.value)} />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="label">العنوان</label>
                 <input className="input" value={epTitle} onChange={(e) => setEpTitle(e.target.value)} required />
               </div>
-              <div>
-                <label className="label">رابط المصدر</label>
-                <input className="input" dir="ltr" value={epUrl} onChange={(e) => setEpUrl(e.target.value)} required />
+              <div className="sm:col-span-2">
+                <label className="label">رابط المصدر أو ملف من الخادم</label>
+                <div className="flex gap-2">
+                  <input
+                    className="input min-w-0 flex-1"
+                    dir="ltr"
+                    value={epUrl}
+                    onChange={(e) => setEpUrl(e.target.value)}
+                    placeholder="http://... أو اختر ملفاً من الخادم"
+                    required
+                  />
+                  <button type="button" className="btn-ghost shrink-0" onClick={() => setBrowserOpen(true)}>
+                    اختيار من الخادم
+                  </button>
+                </div>
+                {epUrl.startsWith("file:") && (
+                  <p className="mt-1 text-xs text-emerald-600">
+                    ملف محلي على الخادم بصيغة {epContainer} — يُبَث مباشرةً عبر /series/ دون تحويل.
+                  </p>
+                )}
               </div>
               <div className="sm:col-span-2">
                 <button className="btn-primary btn-sm">إضافة الحلقة</button>
@@ -339,6 +370,13 @@ export default function SeriesPage() {
           </div>
         )}
       </div>
+
+      <MediaBrowser
+        open={browserOpen}
+        title="اختيار ملف الحلقة من الخادم"
+        onClose={() => setBrowserOpen(false)}
+        onSelect={pickEpisodeMedia}
+      />
     </div>
   );
 }

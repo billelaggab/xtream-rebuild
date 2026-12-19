@@ -53,8 +53,13 @@ services:
       # Docker networks for X-Forwarded-For / X-Real-IP. Set to "none" when
       # clients reach the api directly without a reverse proxy.
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-172.16.0.0/12,127.0.0.0/8,::1/128}"
+      # Server-side media roots for the admin file picker: key=path[,key=path...].
+      # Paths are inside the container; see the read-only ./media mount below.
+      MEDIA_ROOTS: "${MEDIA_ROOTS:-media=/media}"
+      MEDIA_EXTENSIONS: "${MEDIA_EXTENSIONS:-}"
     volumes:
       - hls_data:/var/lib/xtream/hls
+      - ${MEDIA_HOST_DIR:-./media}:/media:ro
     expose:
       - "8080"
 

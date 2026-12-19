@@ -45,12 +45,18 @@ type Server struct {
 	floodBlocks   atomic.Uint64
 	// trustedProxies decides whether proxy headers may set the client IP.
 	trustedProxies ipMatcher
+	// media is the read-only server-side media library for VOD/series.
+	media *mediaLibrary
 }
 
 func New(conn *sql.DB, cfg config.Config) *Server {
 	trusted := cfg.TrustedProxies
 	if trusted == nil {
 		trusted = defaultTrustedProxies()
+	}
+	mediaExts := cfg.MediaExtensions
+	if len(mediaExts) == 0 {
+		mediaExts = config.DefaultMediaExtensions
 	}
 	s := &Server{
 		db:             conn,
@@ -60,6 +66,7 @@ func New(conn *sql.DB, cfg config.Config) *Server {
 		flood:          newFloodLimiter(time.Minute),
 		startedAt:      time.Now(),
 		trustedProxies: parseTrustedProxies(trusted),
+		media:          newMediaLibrary(cfg.MediaRoots, mediaExts),
 	}
 	s.routes()
 	return s
@@ -149,6 +156,10 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/v1/subscribers", s.protect(s.handleCreateSubscriber, "subscribers.write"))
 	s.mux.Handle("PUT /api/v1/subscribers/{id}", s.protect(s.handleUpdateSubscriber, "subscribers.write"))
 	s.mux.Handle("DELETE /api/v1/subscribers/{id}", s.protect(s.handleDeleteSubscriber, "subscribers.write"))
+
+	// Admin API: server-side media file browser for VOD/series.
+	s.mux.Handle("GET /api/v1/media/roots", s.protect(s.handleMediaRoots, "catalog.read"))
+	s.mux.Handle("GET /api/v1/media/browse", s.protect(s.handleMediaBrowse, "catalog.read"))
 
 	// Admin API: VOD (streams of type vod + vod_details).
 	s.mux.Handle("GET /api/v1/vod", s.protect(s.handleListVOD, "catalog.read"))
