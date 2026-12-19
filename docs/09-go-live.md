@@ -21,6 +21,15 @@ curl -fsS http://127.0.0.1:8090/readyz
 curl -fsS http://127.0.0.1:8090/api/v1/health
 ```
 
+> ملاحظتان تشغيليتان:
+> - `scripts/update.sh` يعيد إنشاء حاوية `edge` تلقائياً بعد كل تحديث (لأن إعدادات
+>   nginx المثبّتة bind-mounted تُقرأ عند الإقلاع، ولأن عناوين `api`/`web` قد تتغير).
+>   إن أعدت إنشاء `api` أو `web` يدوياً فأعد إنشاء `edge` كذلك:
+>   `docker compose up -d --force-recreate --no-deps edge`.
+> - حاوية `api` تعمل بمستخدم `app` (uid 10001) وتشارك مجلدي `uploads_data` و`hls_data`.
+>   الصورة الجديدة تضبط ملكيتهما عند إنشاء الحجم لأول مرة؛ إن كان الحجم قديماً نفّذ مرة:
+>   `docker compose run --rm --user 0 --entrypoint sh api -c 'chown -R app:app /var/lib/xtream/uploads /var/lib/xtream/hls'`.
+
 ## 2. تفعيل مكتبة الوسائط واختبار الاختيار من الخادم
 
 ```bash

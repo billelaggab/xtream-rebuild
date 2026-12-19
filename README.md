@@ -120,8 +120,9 @@ See [`docs/06-roadmap.md`](docs/06-roadmap.md) for full phase details. Detailed 
   - Idempotent re-runs via `legacy_id` mappings.
   - JSON output and report file (`--json`, `--report`).
   - Exit codes: `1` when a section has failed rows, `2` for runtime/configuration errors.
-- Production scripts: `scripts/install.sh`, `scripts/update.sh`, `scripts/backup.sh`, `scripts/restore.sh`.
+- Production scripts: `scripts/install.sh`, `scripts/update.sh`, `scripts/backup.sh`, `scripts/restore.sh`. `scripts/update.sh` force-recreates the `edge` container after every rebuild so bind-mounted `nginx/edge.conf` changes and refreshed `api`/`web` container IPs take effect without manual intervention.
 - Backup archives include the database dump, `.env` copy, checksums, and manifest; restore script supports interactive confirmation or `--yes`.
+- Uploaded media (`uploads_data`) and HLS (`hls_data`) volumes are owned by the non-root `app` user (uid 10001) created by the API/streamd images; if a pre-existing volume was created by an older image, fix ownership once with `docker compose run --rm --user 0 --entrypoint sh api -c 'chown -R app:app /var/lib/xtream/uploads /var/lib/xtream/hls'`.
 
 ---
 
