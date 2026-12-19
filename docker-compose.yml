@@ -49,6 +49,10 @@ services:
       INTERNAL_TOKEN: "${INTERNAL_TOKEN:-dev-internal-token}"
       BOOTSTRAP_ADMIN_USER: "${BOOTSTRAP_ADMIN_USER:-admin}"
       BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-change-me-admin-password}"
+      # The edge nginx container is the only expected peer; trust private
+      # Docker networks for X-Forwarded-For / X-Real-IP. Set to "none" when
+      # clients reach the api directly without a reverse proxy.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-172.16.0.0/12,127.0.0.0/8,::1/128}"
     volumes:
       - hls_data:/var/lib/xtream/hls
     expose:

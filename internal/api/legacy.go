@@ -601,7 +601,7 @@ func (s *Server) handleLivePlaylist(w http.ResponseWriter, r *http.Request) {
 
 	// Register/touch the viewing session and enforce max_connections.
 	ctx := r.Context()
-	sessionKey := sessionKeyFor(sub.ID, streamID, clientIP(r), r.UserAgent(), "hls")
+	sessionKey := sessionKeyFor(sub.ID, streamID, s.clientIP(r), r.UserAgent(), "hls")
 	now := time.Now().UTC()
 	var existingLastSeen time.Time
 	err = s.db.QueryRowContext(ctx, `SELECT last_seen_at FROM sessions_active WHERE session_key = ?`, sessionKey).Scan(&existingLastSeen)
@@ -614,7 +614,7 @@ func (s *Server) handleLivePlaylist(w http.ResponseWriter, r *http.Request) {
 INSERT INTO sessions_active (subscriber_id, stream_id, client_ip, user_agent, container, session_key, started_at, last_seen_at)
 VALUES (?, ?, ?, ?, 'hls', ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
 ON DUPLICATE KEY UPDATE last_seen_at = VALUES(last_seen_at), stream_id = VALUES(stream_id)`,
-		sub.ID, streamID, clientIP(r), truncate(r.UserAgent(), 500), sessionKey); err != nil {
+		sub.ID, streamID, s.clientIP(r), truncate(r.UserAgent(), 500), sessionKey); err != nil {
 		log.Printf("session upsert error: %v", err)
 	}
 
@@ -674,7 +674,7 @@ func (s *Server) handleLiveSegment(w http.ResponseWriter, r *http.Request) {
 	s.touchStreamDemand(streamID)
 
 	// Touch session if it exists (playlist poll normally creates it).
-	sessionKey := sessionKeyFor(sub.ID, streamID, clientIP(r), r.UserAgent(), "hls")
+	sessionKey := sessionKeyFor(sub.ID, streamID, s.clientIP(r), r.UserAgent(), "hls")
 	_, _ = s.db.ExecContext(r.Context(), `
 UPDATE sessions_active SET last_seen_at = UTC_TIMESTAMP(6) WHERE session_key = ?`, sessionKey)
 
@@ -701,29 +701,6 @@ func parseStreamFile(file string) (streamID int64, ext string, ok bool) {
 func sessionKeyFor(subscriberID, streamID int64, ip, ua, container string) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%d|%d|%s|%s|%s", subscriberID, streamID, ip, ua, container)))
 	return hex.EncodeToString(sum[:])
-}
-
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		first, _, _ := strings.Cut(xff, ",")
-		return strings.TrimSpace(first)
-	}
-	if ip := r.Header.Get("X-Real-IP"); ip != "" {
-		return strings.TrimSpace(ip)
-	}
-	host, _, err := cutHostPort(r.RemoteAddr)
-	if err {
-		return host
-	}
-	return r.RemoteAddr
-}
-
-func cutHostPort(addr string) (string, string, bool) {
-	i := strings.LastIndex(addr, ":")
-	if i < 0 {
-		return addr, "", false
-	}
-	return addr[:i], addr[i+1:], true
 }
 
 func truncate(s string, max int) string {

@@ -162,7 +162,7 @@ func (s *Server) recordSecurityEvent(ctx context.Context, subscriberID *int64, k
 	if _, err := s.db.ExecContext(ctx, `
 INSERT INTO security_events (subscriber_id, kind, client_ip, user_agent, country, isp, stream_id, detail)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		subscriberID, kind, clientIP(r), truncate(r.UserAgent(), 500), country, isp, streamID, detail); err != nil {
+		subscriberID, kind, s.clientIP(r), truncate(r.UserAgent(), 500), country, isp, streamID, detail); err != nil {
 		log.Printf("security event insert error: %v", err)
 	}
 }
@@ -171,7 +171,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 // legacy client endpoints. It writes the rejection response itself.
 func (s *Server) screenLegacyRequest(w http.ResponseWriter, r *http.Request) bool {
 	ctx := r.Context()
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	ua := truncate(r.UserAgent(), 500)
 	if blocked, pattern := isBlockedIPOrUA(ctx, s.db, ip, ua); blocked {
 		if r.URL.Path == "/portal.php" {
@@ -204,7 +204,7 @@ func (s *Server) checkAntiShare(w http.ResponseWriter, r *http.Request, sub *sub
 	if maxIPs <= 0 {
 		return false
 	}
-	curIP := clientIP(r)
+	curIP := s.clientIP(r)
 	rows, err := s.db.QueryContext(ctx, `
 SELECT DISTINCT client_ip FROM sessions_active
 WHERE subscriber_id = ? AND last_seen_at > UTC_TIMESTAMP(6) - INTERVAL 30 SECOND AND client_ip <> ''`, sub.ID)
@@ -316,7 +316,7 @@ func (s *Server) handleStreamAuthPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := strings.TrimSpace(req.IP)
 	if ip == "" {
-		ip = clientIP(r)
+		ip = s.clientIP(r)
 	}
 	ua := req.UserAgent
 	if ua == "" {

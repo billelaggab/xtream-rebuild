@@ -65,7 +65,7 @@ func (s *Server) enigmaDeviceTrack(w http.ResponseWriter, r *http.Request, param
 	}
 	_, _ = s.db.ExecContext(r.Context(), `
 UPDATE enigma_devices SET last_seen_at = UTC_TIMESTAMP(6), last_ip = ?, last_ua = ? WHERE device_key = ?`,
-		clientIP(r), truncate(r.UserAgent(), 500), key)
+		s.clientIP(r), truncate(r.UserAgent(), 500), key)
 	return true
 }
 

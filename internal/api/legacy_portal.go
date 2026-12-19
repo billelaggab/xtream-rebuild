@@ -114,7 +114,7 @@ func (s *Server) handleTimeshiftPlaylist(w http.ResponseWriter, r *http.Request)
 	s.touchStreamDemand(streamID)
 
 	ctx := r.Context()
-	sessionKey := sessionKeyFor(sub.ID, streamID, clientIP(r), r.UserAgent(), "timeshift")
+	sessionKey := sessionKeyFor(sub.ID, streamID, s.clientIP(r), r.UserAgent(), "timeshift")
 	now := time.Now().UTC()
 	var existingLastSeen time.Time
 	err = s.db.QueryRowContext(ctx, `SELECT last_seen_at FROM sessions_active WHERE session_key = ?`, sessionKey).Scan(&existingLastSeen)
@@ -127,7 +127,7 @@ func (s *Server) handleTimeshiftPlaylist(w http.ResponseWriter, r *http.Request)
 INSERT INTO sessions_active (subscriber_id, stream_id, client_ip, user_agent, container, session_key, started_at, last_seen_at)
 VALUES (?, ?, ?, ?, 'timeshift', ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
 ON DUPLICATE KEY UPDATE last_seen_at = VALUES(last_seen_at), stream_id = VALUES(stream_id)`,
-		sub.ID, streamID, clientIP(r), truncate(r.UserAgent(), 500), sessionKey); err != nil {
+		sub.ID, streamID, s.clientIP(r), truncate(r.UserAgent(), 500), sessionKey); err != nil {
 		log.Printf("timeshift session upsert error: %v", err)
 	}
 
@@ -188,7 +188,7 @@ func (s *Server) handleTimeshiftSegment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.touchStreamDemand(streamID)
-	sessionKey := sessionKeyFor(sub.ID, streamID, clientIP(r), r.UserAgent(), "timeshift")
+	sessionKey := sessionKeyFor(sub.ID, streamID, s.clientIP(r), r.UserAgent(), "timeshift")
 	_, _ = s.db.ExecContext(r.Context(), `UPDATE sessions_active SET last_seen_at = UTC_TIMESTAMP(6) WHERE session_key = ?`, sessionKey)
 
 	segmentPath := filepath.Join(s.cfg.HLSDir, "timeshift", strconv.FormatInt(streamID, 10), segment)
@@ -403,7 +403,7 @@ WHERE m.mac = ?`, mac).Scan(
 func (s *Server) touchPortalDevice(r *http.Request, deviceID int64) {
 	_, _ = s.db.ExecContext(r.Context(), `
 UPDATE mag_devices SET last_seen_at = UTC_TIMESTAMP(6), last_ip = ?, last_ua = ? WHERE id = ?`,
-		clientIP(r), truncate(r.UserAgent(), 500), deviceID)
+		s.clientIP(r), truncate(r.UserAgent(), 500), deviceID)
 }
 
 func normalizePortalAction(raw string) string {
@@ -495,7 +495,7 @@ func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.db.ExecContext(ctx, `
 UPDATE mag_devices SET token_hash = ?, token_expires_at = ?, last_seen_at = UTC_TIMESTAMP(6),
   last_ip = ?, last_ua = ? WHERE id = ?`,
-			auth.HashToken(token), expires, clientIP(r), truncate(r.UserAgent(), 500), dev.deviceID); err != nil {
+			auth.HashToken(token), expires, s.clientIP(r), truncate(r.UserAgent(), 500), dev.deviceID); err != nil {
 			writePortalError(w, wrap, http.StatusInternalServerError, "Could not store token")
 			return
 		}

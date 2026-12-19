@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,10 @@ type Config struct {
 	BootstrapAdminUser     string
 	BootstrapAdminPassword string
 	SessionTTL             time.Duration
+	// TrustedProxies lists CIDRs/IPs allowed to supply client IP headers
+	// (X-Forwarded-For / X-Real-IP). Defaults to loopback only; set
+	// TRUSTED_PROXIES=none to ignore proxy headers entirely.
+	TrustedProxies []string
 }
 
 func Load() Config {
@@ -31,7 +36,27 @@ func Load() Config {
 		BootstrapAdminUser:     env("BOOTSTRAP_ADMIN_USER", "admin"),
 		BootstrapAdminPassword: env("BOOTSTRAP_ADMIN_PASSWORD", "admin"),
 		SessionTTL:             24 * time.Hour,
+		TrustedProxies:         trustedProxyList(),
 	}
+}
+
+func trustedProxyList() []string {
+	raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES"))
+	if raw == "" {
+		return []string{"127.0.0.0/8", "::1/128"}
+	}
+	if strings.EqualFold(raw, "none") {
+		// A non-nil sentinel tells the API to trust no proxy headers at all.
+		return []string{"none"}
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func env(key, fallback string) string {

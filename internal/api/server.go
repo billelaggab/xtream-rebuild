@@ -43,16 +43,23 @@ type Server struct {
 	authFailures  atomic.Uint64
 	antiShareHits atomic.Uint64
 	floodBlocks   atomic.Uint64
+	// trustedProxies decides whether proxy headers may set the client IP.
+	trustedProxies ipMatcher
 }
 
 func New(conn *sql.DB, cfg config.Config) *Server {
+	trusted := cfg.TrustedProxies
+	if trusted == nil {
+		trusted = defaultTrustedProxies()
+	}
 	s := &Server{
-		db:        conn,
-		cfg:       cfg,
-		mux:       http.NewServeMux(),
-		pw:        newPWCache(30 * time.Second),
-		flood:     newFloodLimiter(time.Minute),
-		startedAt: time.Now(),
+		db:             conn,
+		cfg:            cfg,
+		mux:            http.NewServeMux(),
+		pw:             newPWCache(30 * time.Second),
+		flood:          newFloodLimiter(time.Minute),
+		startedAt:      time.Now(),
+		trustedProxies: parseTrustedProxies(trusted),
 	}
 	s.routes()
 	return s
