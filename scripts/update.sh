@@ -26,6 +26,9 @@ fi
 
 echo "==> rebuilding and restarting"
 docker compose up -d --build
+# Recreate the edge proxy so bind-mounted nginx config changes and refreshed
+# api/web container IPs are picked up after every update.
+docker compose up -d --force-recreate --no-deps edge
 
 EDGE_PORT="$(sed -n 's/^EDGE_HTTP_PORT=//p' "$ROOT/.env" | tr -d '\r' | tail -n 1)"
 EDGE_PORT="${EDGE_PORT:-8080}"

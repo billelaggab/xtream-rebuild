@@ -12,7 +12,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api ./c
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates tzdata wget \
     && addgroup -S app && adduser -S -G app -u 10001 app \
-    && mkdir -p /var/lib/xtream/hls /app
+    && mkdir -p /var/lib/xtream/hls /var/lib/xtream/uploads /app \
+    && chown -R app:app /var/lib/xtream /app
 COPY --from=build /out/api /usr/local/bin/api
 COPY migrations /app/migrations
 WORKDIR /app
