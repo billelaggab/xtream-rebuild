@@ -36,7 +36,7 @@ export type Category = {
 export type Stream = {
   id: number;
   name: string;
-  type: "live" | "vod" | "series";
+  type: "live" | "vod" | "radio";
   category_id: number | null;
   category_name?: string;
   source_url: string;
@@ -62,10 +62,17 @@ export type StreamLite = {
   enabled: boolean;
 };
 
+export type SeriesLite = {
+  id: number;
+  name: string;
+  enabled: boolean;
+};
+
 export type Bouquet = {
   id: number;
   name: string;
   items: StreamLite[];
+  series: SeriesLite[];
 };
 
 export type BouquetLite = { id: number; name: string };

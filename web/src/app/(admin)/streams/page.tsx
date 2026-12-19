@@ -17,7 +17,7 @@ export default function StreamsPage() {
   const [editId, setEditId] = useState<number | null>(null);
 
   const [name, setName] = useState("");
-  const [streamType, setStreamType] = useState<"live" | "vod" | "series">("live");
+  const [streamType, setStreamType] = useState<"live" | "vod">("live");
   const [categoryId, setCategoryId] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
@@ -38,7 +38,7 @@ export default function StreamsPage() {
         api<Server[]>("/servers").catch(() => [] as Server[]),
         api<TranscodingProfile[]>("/transcoding").catch(() => [] as TranscodingProfile[]),
       ]);
-      setStreams(st);
+      setStreams(st.filter((item) => item.type === "live" || item.type === "vod"));
       setCategories(cats);
       setServers(srvs);
       setProfiles(profs);
@@ -75,7 +75,7 @@ export default function StreamsPage() {
   function startEdit(s: Stream) {
     setEditId(s.id);
     setName(s.name);
-    setStreamType(s.type);
+    setStreamType(s.type === "vod" ? "vod" : "live");
     setCategoryId(s.category_id ? String(s.category_id) : "");
     setSourceUrl(s.source_url);
     setLogoUrl(s.logo_url ?? "");
@@ -190,19 +190,18 @@ export default function StreamsPage() {
         </div>
         <div>
           <label className="label">النوع</label>
-          <select className="input" value={streamType} onChange={(e) => setStreamType(e.target.value as "live" | "vod" | "series")}>
+          <select className="input" value={streamType} onChange={(e) => { setStreamType(e.target.value as "live" | "vod"); setCategoryId(""); }}>
             <option value="live">Live</option>
             <option value="vod">VOD</option>
-            <option value="series">Series</option>
           </select>
         </div>
         <div>
           <label className="label">التصنيف (اختياري)</label>
           <select className="input" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
             <option value="">بدون تصنيف</option>
-            {categories.map((c) => (
+            {categories.filter((c) => c.type === streamType).map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name} ({c.type})
+                {c.name}
               </option>
             ))}
           </select>
@@ -224,6 +223,7 @@ export default function StreamsPage() {
             required
             placeholder="http://example.com/stream.m3u8"
           />
+          <p className="mt-1 text-xs text-slate-400">يجب أن يكون رابط مصدر صالحاً (http/https أو بروتوكول بث)؛ لا تُقبل القيم الفارغة أو #.</p>
         </div>
         <ImageInput label="شعار القناة (اختياري)" value={logoUrl} onChange={setLogoUrl} hint="رابط أو رفع صورة" />
         <div>

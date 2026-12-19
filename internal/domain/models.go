@@ -55,8 +55,15 @@ type Bouquet struct {
 	ID        int64        `json:"id"`
 	Name      string       `json:"name"`
 	Items     []StreamLite `json:"items"`
+	Series    []SeriesLite `json:"series"`
 	CreatedAt time.Time    `json:"created_at"`
 	UpdatedAt time.Time    `json:"updated_at"`
+}
+
+type SeriesLite struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
 }
 
 type BouquetLite struct {

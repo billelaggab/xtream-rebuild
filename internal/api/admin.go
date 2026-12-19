@@ -601,14 +601,6 @@ func (s *Server) validateStreamRefs(ctx context.Context, serverID, profileID *in
 	return true
 }
 
-func (s *Server) validateStreamCategory(ctx context.Context, categoryID *int64) bool {
-	if categoryID == nil {
-		return true
-	}
-	var exists int
-	return s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM categories WHERE id = ?`, *categoryID).Scan(&exists) == nil && exists > 0
-}
-
 func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 	var req streamReq
 	if err := decodeJSON(r, &req); err != nil {
@@ -620,12 +612,20 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 	if req.Type == "" {
 		req.Type = "live"
 	}
-	if req.Name == "" || req.SourceURL == "" || !validContentTypes[req.Type] {
-		writeError(w, http.StatusUnprocessableEntity, "validation_error", "name, source_url and valid type are required")
+	if req.Name == "" || req.SourceURL == "" {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "name and source_url are required")
 		return
 	}
-	if !s.validateStreamCategory(r.Context(), req.CategoryID) {
-		writeError(w, http.StatusUnprocessableEntity, "validation_error", "category not found")
+	if !validStreamTypes[req.Type] {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "type must be live, vod or radio (series are managed under /api/v1/series)")
+		return
+	}
+	if !s.validateContentSourceURL(req.Type, req.SourceURL) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", sourceValidationMessage(req.Type))
+		return
+	}
+	if !s.validateCategoryType(r.Context(), req.CategoryID, req.Type) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "category must match the stream type")
 		return
 	}
 	if !s.validateStreamRefs(r.Context(), req.ServerID, req.TranscodeProfileID) {
@@ -643,7 +643,13 @@ func (s *Server) handleCreateStream(w http.ResponseWriter, r *http.Request) {
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	res, err := s.db.ExecContext(r.Context(), `
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "could not start transaction")
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(r.Context(), `
 INSERT INTO streams (name, type, category_id, server_id, transcode_profile_id, on_demand, tv_archive, tv_archive_duration, source_url, logo_url, epg_channel_id, enabled)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		req.Name, req.Type, req.CategoryID, req.ServerID, req.TranscodeProfileID, req.OnDemand, req.TVArchive, req.TVArchiveDuration,
@@ -653,6 +659,17 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		return
 	}
 	id, _ := res.LastInsertId()
+	if req.Type == "vod" {
+		if _, err := tx.ExecContext(r.Context(), `
+INSERT INTO vod_details (stream_id, container_extension, added_at) VALUES (?, 'mp4', UTC_TIMESTAMP(6))`, id); err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "could not create vod details")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "could not commit stream")
+		return
+	}
 	s.audit(r, "stream.create", "stream", id, req)
 	st, err := s.getStream(r.Context(), id)
 	if err != nil {
@@ -746,19 +763,33 @@ func (s *Server) handleUpdateStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "tv_archive_duration must be between 0 and 30 days")
 		return
 	}
-	if existing.Name == "" || existing.SourceURL == "" || !validContentTypes[existing.Type] {
-		writeError(w, http.StatusUnprocessableEntity, "validation_error", "name, source_url and valid type are required")
+	if existing.Name == "" || existing.SourceURL == "" {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "name and source_url are required")
 		return
 	}
-	if !s.validateStreamCategory(r.Context(), existing.CategoryID) {
-		writeError(w, http.StatusUnprocessableEntity, "validation_error", "category not found")
+	if !validStreamTypes[existing.Type] {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "type must be live, vod or radio (series are managed under /api/v1/series)")
+		return
+	}
+	if !s.validateContentSourceURL(existing.Type, existing.SourceURL) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", sourceValidationMessage(existing.Type))
+		return
+	}
+	if !s.validateCategoryType(r.Context(), existing.CategoryID, existing.Type) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "category must match the stream type")
 		return
 	}
 	if !s.validateStreamRefs(r.Context(), existing.ServerID, existing.TranscodeProfile) {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "server or transcoding profile not found")
 		return
 	}
-	if _, err := s.db.ExecContext(r.Context(), `
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "could not start transaction")
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.Context(), `
 UPDATE streams SET name = ?, type = ?, category_id = ?, server_id = ?, transcode_profile_id = ?,
   on_demand = ?, tv_archive = ?, tv_archive_duration = ?, source_url = ?, logo_url = ?, epg_channel_id = ?, enabled = ?
 WHERE id = ?`,
@@ -766,6 +797,17 @@ WHERE id = ?`,
 		existing.OnDemand, existing.TVArchive, existing.TVArchiveDays, existing.SourceURL, existing.LogoURL,
 		existing.EpgChannelID, existing.Enabled, id); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "could not update stream")
+		return
+	}
+	if existing.Type == "vod" {
+		if _, err := tx.ExecContext(r.Context(), `
+INSERT IGNORE INTO vod_details (stream_id, container_extension, added_at) VALUES (?, 'mp4', UTC_TIMESTAMP(6))`, id); err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "could not ensure vod details")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "could not commit stream")
 		return
 	}
 	s.audit(r, "stream.update", "stream", id, req)
@@ -856,6 +898,26 @@ WHERE bi.bouquet_id = ? ORDER BY st.name`, bouquetID)
 	return items, rows.Err()
 }
 
+func (s *Server) listBouquetSeries(ctx context.Context, bouquetID int64) ([]domain.SeriesLite, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT se.id, se.name, se.enabled
+FROM bouquet_series bs JOIN series se ON se.id = bs.series_id
+WHERE bs.bouquet_id = ? ORDER BY se.name`, bouquetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.SeriesLite, 0)
+	for rows.Next() {
+		var item domain.SeriesLite
+		if err := rows.Scan(&item.ID, &item.Name, &item.Enabled); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 func (s *Server) getBouquet(ctx context.Context, id int64) (domain.Bouquet, error) {
 	var b domain.Bouquet
 	err := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, updated_at FROM bouquets WHERE id = ?`, id).
@@ -868,6 +930,11 @@ func (s *Server) getBouquet(ctx context.Context, id int64) (domain.Bouquet, erro
 		return b, err
 	}
 	b.Items = items
+	series, err := s.listBouquetSeries(ctx, id)
+	if err != nil {
+		return b, err
+	}
+	b.Series = series
 	return b, nil
 }
 
@@ -895,6 +962,12 @@ func (s *Server) handleListBouquets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		bouquets[i].Items = items
+		series, err := s.listBouquetSeries(r.Context(), bouquets[i].ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "could not load bouquet series")
+			return
+		}
+		bouquets[i].Series = series
 	}
 	writeData(w, http.StatusOK, bouquets)
 }

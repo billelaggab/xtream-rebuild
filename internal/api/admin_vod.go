@@ -116,6 +116,10 @@ func (s *Server) handleCreateVOD(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "name and source_url are required")
 		return
 	}
+	if !s.validateContentSourceURL("vod", req.SourceURL) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", sourceValidationMessage("vod"))
+		return
+	}
 	if !s.validateCategoryType(r.Context(), req.CategoryID, "vod") {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "category must be a vod category")
 		return
@@ -265,6 +269,10 @@ func (s *Server) handleUpdateVOD(w http.ResponseWriter, r *http.Request) {
 	}
 	if existing.Name == "" || existing.SourceURL == "" {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "name and source_url are required")
+		return
+	}
+	if !s.validateContentSourceURL("vod", existing.SourceURL) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", sourceValidationMessage("vod"))
 		return
 	}
 	if existing.ContainerExtension == "" {
@@ -839,6 +847,10 @@ func (s *Server) handleCreateEpisode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "season_number, episode_num, title and source_url are required")
 		return
 	}
+	if !s.validateContentSourceURL("series", req.SourceURL) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", sourceValidationMessage("series"))
+		return
+	}
 	ext := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(req.ContainerExtension)), ".")
 	if ext == "" {
 		ext = "mp4"
@@ -932,6 +944,10 @@ func (s *Server) handleUpdateEpisode(w http.ResponseWriter, r *http.Request) {
 	}
 	if existing.SeasonNumber <= 0 || existing.EpisodeNum <= 0 || existing.Title == "" || existing.SourceURL == "" {
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "season_number, episode_num, title and source_url are required")
+		return
+	}
+	if !s.validateContentSourceURL("series", existing.SourceURL) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", sourceValidationMessage("series"))
 		return
 	}
 	if existing.ContainerExtension == "" {
