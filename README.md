@@ -55,7 +55,8 @@ Remaining verification work:
 
 - [ ] End-to-end migration against a **real** legacy `xtream_iptvpro` database copy (synthetic fixtures are already covered by tests).
 - [ ] Final live deployment check on the target server (see [`docs/09-go-live.md`](docs/09-go-live.md)).
-- [ ] Automatic stream failover between servers when one server fails (not yet implemented).
+
+**Phase 5 — feature parity backlog (planned, not yet implemented):** the secondary Xtream UI admin features that are not part of Phases 0–4 are tracked as prioritized work items (FP-01…FP-17) with requirements and acceptance criteria in [`docs/10-feature-parity.md`](docs/10-feature-parity.md): bulk edit/delete, full settings UI, standalone reseller dashboard, activity/connection logs, channel and bouquet ordering, stream tools/logs, per-server FFmpeg process monitor, profile/password/2FA, ISP/ASN blocking and RTMP IP allowlist, sub-resellers, Folder Watch, TMDB, automatic failover, scheduled jobs, radio module, self-registration, and panel DB tools.
 
 See [`docs/06-roadmap.md`](docs/06-roadmap.md) for full phase details. Detailed design documentation is currently written in Arabic.
 
@@ -448,6 +449,7 @@ Detailed project documentation is maintained in [`docs/`](docs) (written in Arab
 | [`docs/07-legacy-inventory.md`](docs/07-legacy-inventory.md) | Findings from auditing the original repository and release binaries |
 | [`docs/08-operations.md`](docs/08-operations.md) | Production installation, updates, backup/restore, monitoring, security, load testing |
 | [`docs/09-go-live.md`](docs/09-go-live.md) | Go-live checklist for deployment, media setup, and real migration |
+| [`docs/10-feature-parity.md`](docs/10-feature-parity.md) | Phase 5 feature-parity backlog with legacy Xtream UI: prioritized items, requirements, and acceptance criteria |
 
 ---
 
@@ -462,10 +464,16 @@ Completed:
 - [x] Production scripts, operations docs, backup/restore, go-live checklist
 - [x] Golden contract tests, security hardening tests, load-testing CLI
 - [x] Modern Arabic RTL admin UI with dark mode and font selector
+- [x] Phase 5 backlog documented in [`docs/10-feature-parity.md`](docs/10-feature-parity.md)
 
-Not yet completed:
+Not yet completed (Phase 5 — feature parity, prioritized in [`docs/10-feature-parity.md`](docs/10-feature-parity.md)):
 
-- [ ] Automatic channel failover between servers when an upstream server fails
+- [ ] P1: bulk edit/delete, full settings page, standalone reseller dashboard, activity/connection logs, channel & bouquet ordering, stream tools/logs, per-server process monitor, profile/password/2FA, ISP/ASN blocking + RTMP IP allowlist
+- [ ] P2: sub-resellers, Folder Watch, TMDB metadata, automatic failover/balancing, scheduled jobs, radio stations module
+- [ ] P3: self-registration (registered users), panel database backup/restore tools
+
+Not yet completed (verification):
+
 - [ ] End-to-end validation against a real legacy database copy
 - [ ] Live deployment verification on the production server
 - [ ] (Optional) Wire Redis-backed caching/presence where beneficial
