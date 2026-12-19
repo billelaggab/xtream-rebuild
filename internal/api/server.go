@@ -91,6 +91,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /get.php", s.handleGetPlaylist)
 	s.mux.HandleFunc("GET /live/{username}/{password}/{file}", s.handleLivePlaylist)
 	s.mux.HandleFunc("GET /live/{username}/{password}/{streamID}/{segment}", s.handleLiveSegment)
+	// Radio stations share the live HLS pipeline (streamd writes to hls/live/<id>).
+	s.mux.HandleFunc("GET /radio/{username}/{password}/{file}", s.handleLivePlaylist)
+	s.mux.HandleFunc("GET /radio/{username}/{password}/{streamID}/{segment}", s.handleLiveSegment)
 	s.mux.HandleFunc("GET /movie/{username}/{password}/{file}", s.handleMoviePlay)
 	s.mux.HandleFunc("HEAD /movie/{username}/{password}/{file}", s.handleMoviePlay)
 	s.mux.HandleFunc("GET /series/{username}/{password}/{file}", s.handleSeriesPlay)
@@ -160,6 +163,21 @@ func (s *Server) routes() {
 	// Admin API: server-side media file browser for VOD/series.
 	s.mux.Handle("GET /api/v1/media/roots", s.protect(s.handleMediaRoots, "catalog.read"))
 	s.mux.Handle("GET /api/v1/media/browse", s.protect(s.handleMediaBrowse, "catalog.read"))
+
+	// Admin API: artwork/audio uploads, served publicly from /uploads/.
+	s.mux.HandleFunc("GET /uploads/{kind}/{name}", s.handleServeUpload)
+	s.mux.Handle("POST /api/v1/uploads", s.protect(s.handleUpload, "catalog.write"))
+	s.mux.Handle("DELETE /api/v1/uploads/{kind}/{name}", s.protect(s.handleDeleteUpload, "catalog.write"))
+
+	// Admin API: radio stations with ordered audio playlists.
+	s.mux.Handle("GET /api/v1/radio", s.protect(s.handleListRadio, "radio.read"))
+	s.mux.Handle("POST /api/v1/radio", s.protect(s.handleCreateRadio, "radio.write"))
+	s.mux.Handle("GET /api/v1/radio/{id}", s.protect(s.handleGetRadio, "radio.read"))
+	s.mux.Handle("PUT /api/v1/radio/{id}", s.protect(s.handleUpdateRadio, "radio.write"))
+	s.mux.Handle("DELETE /api/v1/radio/{id}", s.protect(s.handleDeleteRadio, "radio.write"))
+	s.mux.Handle("POST /api/v1/radio/{id}/tracks", s.protect(s.handleCreateRadioTrack, "radio.write"))
+	s.mux.Handle("PUT /api/v1/radio/{id}/tracks/order", s.protect(s.handleReorderRadioTracks, "radio.write"))
+	s.mux.Handle("DELETE /api/v1/radio/tracks/{trackID}", s.protect(s.handleDeleteRadioTrack, "radio.write"))
 
 	// Admin API: VOD (streams of type vod + vod_details).
 	s.mux.Handle("GET /api/v1/vod", s.protect(s.handleListVOD, "catalog.read"))

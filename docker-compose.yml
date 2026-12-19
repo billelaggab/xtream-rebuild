@@ -57,8 +57,12 @@ services:
       # Paths are inside the container; see the read-only ./media mount below.
       MEDIA_ROOTS: "${MEDIA_ROOTS:-media=/media}"
       MEDIA_EXTENSIONS: "${MEDIA_EXTENSIONS:-}"
+      # Writable uploads for admin artwork and radio audio files.
+      UPLOAD_DIR: "/var/lib/xtream/uploads"
+      MAX_UPLOAD_BYTES: "${MAX_UPLOAD_BYTES:-134217728}"
     volumes:
       - hls_data:/var/lib/xtream/hls
+      - uploads_data:/var/lib/xtream/uploads
       - ${MEDIA_HOST_DIR:-./media}:/media:ro
     expose:
       - "8080"
@@ -76,6 +80,7 @@ services:
       INTERNAL_TOKEN: "${INTERNAL_TOKEN:-dev-internal-token}"
       SERVER_ID: "${STREAM_SERVER_ID:-0}"
       HLS_DIR: "/var/lib/xtream/hls"
+      UPLOAD_DIR: "/var/lib/xtream/uploads"
       FFMPEG_BIN: "ffmpeg"
       POLL_INTERVAL: "2s"
       HEARTBEAT_INTERVAL: "10s"
@@ -83,6 +88,7 @@ services:
       MAX_STREAMS: "${MAX_STREAMS:-0}"
     volumes:
       - hls_data:/var/lib/xtream/hls
+      - uploads_data:/var/lib/xtream/uploads
 
   web:
     build:
@@ -140,3 +146,4 @@ services:
 volumes:
   db_data:
   hls_data:
+  uploads_data:

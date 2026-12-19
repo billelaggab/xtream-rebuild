@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,6 +31,13 @@ type Config struct {
 	// MediaExtensions lists the allowed media file extensions (without dots,
 	// lower case) shown in the file browser. Configured with MEDIA_EXTENSIONS.
 	MediaExtensions []string
+	// UploadDir is the writable directory for admin-uploaded artwork and
+	// radio audio files. Configured with UPLOAD_DIR and exposed publicly under
+	// /uploads/.
+	UploadDir string
+	// MaxUploadBytes caps a single uploaded file. Configured with
+	// MAX_UPLOAD_BYTES (default 128 MiB).
+	MaxUploadBytes int64
 }
 
 func Load() Config {
@@ -47,7 +55,18 @@ func Load() Config {
 		TrustedProxies:         trustedProxyList(),
 		MediaRoots:             mediaRootList(),
 		MediaExtensions:        mediaExtensionList(),
+		UploadDir:              env("UPLOAD_DIR", "./data/uploads"),
+		MaxUploadBytes:         envInt64("MAX_UPLOAD_BYTES", 128<<20),
 	}
+}
+
+func envInt64(key string, fallback int64) int64 {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return fallback
 }
 
 // DefaultMediaExtensions is the fallback allow-list of media file extensions

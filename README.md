@@ -22,6 +22,7 @@
 - [Quick Start](#quick-start)
 - [Admin Console](#admin-console)
 - [Server-Side Media Library](#server-side-media-library)
+- [Artwork, Uploads, and Radio Stations](#artwork-uploads-and-radio-stations)
 - [Migrating from Legacy Xtream UI](#migrating-from-legacy-xtream-ui)
 - [Configuration](#configuration)
 - [Local Development](#local-development)
@@ -39,9 +40,9 @@
 
 The system comprises:
 
-- **Admin panel:** A fully responsive Arabic RTL Next.js console for managing live streams, VOD, series, EPG, bouquets, packages, subscribers, resellers, tickets, servers, transcoding profiles, MAG/Enigma2 devices, security, and system health.
-- **Go API:** An administrative REST API (`/api/v1/*`) plus drop-in legacy client endpoints so existing players, MAG/Stalker portals, Enigma2 receivers, and M3U playlists continue to work unchanged.
-- **Streaming agent (`streamd`):** A per-server agent that polls desired stream state, launches and supervises FFmpeg processes (stream copy or transcoding profile), handles on-demand and TV Archive, and reports heartbeats and telemetry.
+- **Admin panel:** A fully responsive Arabic RTL Next.js console for managing live streams, VOD, series, EPG, bouquets, packages, subscribers, resellers, tickets, servers, transcoding profiles, MAG/Enigma2 devices, radio stations, security, and system health. Artwork fields (channel/movie/series/radio logos and covers) accept either an external URL or an uploaded image.
+- **Go API:** An administrative REST API (`/api/v1/*`) plus drop-in legacy client endpoints so existing players, MAG/Stalker portals, Enigma2 receivers, and M3U playlists continue to work unchanged. Admin uploads are stored under `UPLOAD_DIR` and served publicly from `/uploads/...`.
+- **Streaming agent (`streamd`):** A per-server agent that polls desired stream state, launches and supervises FFmpeg processes (stream copy or transcoding profile), handles on-demand, TV Archive, and radio stations (ordered audio playlists looped as audio-only HLS), and reports heartbeats and telemetry.
 - **Migration tool (`cmd/migrate`):** A safe, dry-run-first importer for legacy `xtream_iptvpro` databases with idempotent apply, structured reports, and transparent password upgrades to Argon2id on first successful login.
 - **Edge and operations:** nginx edge proxy, optional nginx-rtmp profile, production install/update/backup/restore scripts, and monitoring endpoints.
 
@@ -56,7 +57,7 @@ Remaining verification work:
 - [ ] End-to-end migration against a **real** legacy `xtream_iptvpro` database copy (synthetic fixtures are already covered by tests).
 - [ ] Final live deployment check on the target server (see [`docs/09-go-live.md`](docs/09-go-live.md)).
 
-**Phase 5 — feature parity backlog (planned, not yet implemented):** the secondary Xtream UI admin features that are not part of Phases 0–4 are tracked as prioritized work items (FP-01…FP-17) with requirements and acceptance criteria in [`docs/10-feature-parity.md`](docs/10-feature-parity.md): bulk edit/delete, full settings UI, standalone reseller dashboard, activity/connection logs, channel and bouquet ordering, stream tools/logs, per-server FFmpeg process monitor, profile/password/2FA, ISP/ASN blocking and RTMP IP allowlist, sub-resellers, Folder Watch, TMDB, automatic failover, scheduled jobs, radio module, self-registration, and panel DB tools.
+**Phase 5 — feature parity backlog (partially implemented):** the secondary Xtream UI admin features outside Phases 0–4 are tracked as prioritized work items (FP-01…FP-17) with requirements and acceptance criteria in [`docs/10-feature-parity.md`](docs/10-feature-parity.md). **FP-15 (radio stations) and artwork/audio uploads are implemented**; the remaining items include bulk edit/delete, full settings UI, standalone reseller dashboard, activity/connection logs, channel and bouquet ordering, stream tools/logs, per-server FFmpeg process monitor, profile/password/2FA, ISP/ASN blocking and RTMP IP allowlist, sub-resellers, Folder Watch, TMDB, automatic failover, scheduled jobs, self-registration, and panel DB tools.
 
 See [`docs/06-roadmap.md`](docs/06-roadmap.md) for full phase details. Detailed design documentation is currently written in Arabic.
 
@@ -70,7 +71,9 @@ See [`docs/06-roadmap.md`](docs/06-roadmap.md) for full phase details. Detailed 
 - **Light/dark mode** with instant switching, persisted in `localStorage`, and a no-flash init script.
 - **Local font selector** — Cairo (default), Tajawal, and IBM Plex Sans Arabic — bundled locally via Fontsource (no build-time Google Fonts fetch), plus IBM Plex Mono for paths and identifiers.
 - Grouped sidebar navigation with active indicators, sticky glass top bar with breadcrumb, mobile drawer, and user card/logout.
-- Complete management pages: dashboard, streams, VOD, series, EPG, categories, bouquets, packages, subscribers, resellers, tickets, roles and permissions, servers, transcoding profiles, MAG devices, Enigma2 devices, security, system health, and active sessions.
+- Complete management pages: dashboard, streams, VOD, series, EPG, categories, bouquets, packages, subscribers, resellers, tickets, roles and permissions, servers, transcoding profiles, MAG devices, Enigma2 devices, radio, security, system health, and active sessions.
+- **Artwork upload or URL:** channel, movie, series, season, episode, and radio forms use a shared image field that accepts a pasted URL or an uploaded image (with preview).
+- **Radio page (`/radio`):** create stations under a `radio` category, upload multiple audio files at once as an ordered playlist, add remote audio URLs, reorder tracks up/down, delete tracks, and inspect live status/errors.
 - Server-side **media browser** modal for picking VOD and series files directly from the server.
 
 ### API and Legacy Compatibility
@@ -81,9 +84,11 @@ See [`docs/06-roadmap.md`](docs/06-roadmap.md) for full phase details. Detailed 
   - `xmltv.php`
   - `portal.php` (MAG / Stalker)
   - `enigma2.php`
-  - Streaming paths: `/live/...`, `/movie/...`, `/series/...`, `/timeshift/...`
+  - Streaming paths: `/live/...`, `/movie/...`, `/series/...`, `/timeshift/...`, `/radio/...`
+  - Public uploads: `/uploads/<kind>/<name>` (artwork images and radio audio files)
 - Administrative REST API under `/api/v1/*` with consistent response envelopes.
-- Role-based access control with a 20-permission catalog (`dashboard.read`, `catalog.read/write`, `subscribers.read/write`, `servers.read/write`, `epg.read/write`, `tickets.read/write`, `resellers.read/write`, `roles.read/write`, `settings.read/write`, `devices.read/write`, `security.read/write`, and wildcard `*`).
+- Role-based access control with a 23-permission catalog (`dashboard.read`, `catalog.read/write`, `subscribers.read/write`, `servers.read/write`, `epg.read/write`, `tickets.read/write`, `resellers.read/write`, `roles.read/write`, `settings.read/write`, `devices.read/write`, `security.read/write`, `radio.read/write`, and wildcard `*`).
+- Upload API: `POST /api/v1/uploads?kind=artwork|audio` (multipart field `file`), `DELETE /api/v1/uploads/{kind}/{name}`, with extension allow-lists, random names, `MAX_UPLOAD_BYTES` limit (413 on overflow), and audit logging.
 - Local media playback via HTTP `Range`/`HEAD`; remote sources keep legacy `302` redirects.
 
 ### Streaming and Media
@@ -94,6 +99,8 @@ See [`docs/06-roadmap.md`](docs/06-roadmap.md) for full phase details. Detailed 
 - Multi-server load balancing with server telemetry (CPU, memory, bandwidth, active processes).
 - Optional `rtmp` Compose profile for nginx-rtmp ingest with authentication hooks.
 - **Media library binding:** host folder mounted read-only into the `api` container; path-traversal and symlink-escape protection; configurable roots and extension allow-list.
+- **Radio stations:** `streams` rows of type `radio` with an ordered `radio_tracks` playlist (uploaded audio files and/or remote URLs), managed through `/api/v1/radio`. `streamd` normalizes each finite track into a cached AAC file under `HLS_DIR/radio/cache` and loops the ordered concat playlist as audio-only HLS under `live/<id>`, served at `/radio/<user>/<pass>/<id>.m3u8` and listed in `get.php` under `RADIO | <category>`.
+- **Admin uploads:** artwork images (`png,jpg,jpeg,webp,gif,avif`) and audio files (`mp3,m4a,aac,flac,ogg,wav,opus`) are stored in the shared `uploads_data` volume (`UPLOAD_DIR`) so both `api` and `streamd` can read them.
 
 ### Security
 
@@ -197,7 +204,7 @@ xtream-rebuild/
 │   ├── migrate/          # Migration pipeline, transforms, reports
 │   └── platform/         # Config loader, database + migration runner
 ├── web/                  # Next.js 16 admin console (Arabic RTL, Tailwind v4, Lucide, Fontsource)
-├── migrations/           # 0001_init.sql ... 0004_phase4.sql (MariaDB 11.4)
+├── migrations/           # 0001_init.sql ... 0005_radio_uploads.sql (MariaDB 11.4)
 ├── nginx/
 │   ├── edge.conf         # Public entry: /api, /live, /movie, /series, player_api.php, get.php, web UI
 │   └── rtmp.conf         # Optional rtmp profile: nginx-rtmp + auth hooks
@@ -273,6 +280,28 @@ VOD movies and series episodes can use files stored on the server instead of rem
 
 ---
 
+## Artwork, Uploads, and Radio Stations
+
+### Artwork Images
+
+- Channel logos, movie/series/season/episode/radio covers, and backdrops accept either an external URL or an uploaded file through the same `ImageInput` field in the admin console.
+- Upload a file with `POST /api/v1/uploads?kind=artwork` (`multipart/form-data`, field `file`); the API validates the extension and size, stores it as `<unix>-<16hex>.<ext>` under `UPLOAD_DIR/artwork/`, and returns `{kind,path,url,name,size,mime}`.
+- Uploaded files are served publicly without a session from `/uploads/artwork/<name>` (proxied by nginx edge) with immutable cache headers. `GET /api/v1/media/roots` / `/api/v1/media/browse` remain available for local VOD and episode files.
+- Deleting an upload (`DELETE /api/v1/uploads/{kind}/{name}`) does not rewrite catalogue references; update or clear the referencing field separately.
+
+### Radio Stations
+
+- A radio station is a `streams` row with `type='radio'` under a category of type `radio`; use the **Radio** page (`/radio`) or the `/api/v1/radio` endpoints.
+- Tracks live in `radio_tracks` in explicit `position` order. The UI supports selecting several audio files at once (each uploaded with `kind=audio`), adding a remote audio URL, reordering with up/down controls, deleting tracks, and showing live station status.
+- Playback:
+  - `player_api.php` exposes radio stations like other streams under the station category.
+  - `get.php` appends enabled radio stations at the end under `RADIO | <category>` with `tvg-logo` when set.
+  - Audio HLS is served at `/radio/<user>/<pass>/<id>.m3u8` (segments at `/radio/<user>/<pass>/<id>/<segment>`); a legacy `.ts` request redirects `302` to the `.m3u8`.
+- In `streamd`, finite tracks (uploaded files under `/uploads/audio/...` resolved against `UPLOAD_DIR`, or remote URLs) are normalized once into cached AAC ADTS files under `HLS_DIR/radio/cache/` (keyed by file path/size/mtime for uploads, URL for remote tracks). The ordered playlist is then looped with FFmpeg's concat demuxer into audio-only HLS under `live/<id>`. This makes MP3 files with Xing/ID3 headers and mixed upload formats (MP3, M4A, AAC, FLAC, OGG, WAV, OPUS) loop reliably. A station with only a `source_url` live URL is passed straight to FFmpeg without concat.
+- The schema migration `0005_radio_uploads.sql` extends the `streams.type` and `categories.type` enums with `radio` and creates `radio_tracks`; the legacy migration maps `radio_streams` rows to `radio`.
+
+---
+
 ## Migrating from Legacy Xtream UI
 
 `cmd/migrate` imports a legacy `xtream_iptvpro` database without modifying it. It defaults to a dry run, records runs in `migration_runs`, maps legacy IDs via `legacy_id` for idempotency, and upgrades legacy password hashes to Argon2id on the user's first successful login.
@@ -310,6 +339,7 @@ All configuration is supplied via environment variables in `.env`. The defaults 
 | `EDGE_HTTP_PORT` | `8080` | Host port mapped to the nginx edge container |
 | `TRUSTED_PROXIES` | `172.16.0.0/12,127.0.0.0/8,::1/128` | CIDRs allowed to supply `X-Forwarded-For` / `X-Real-IP`; use `none` to ignore proxy headers |
 | `MEDIA_HOST_DIR` | `./media` | Host directory bind-mounted read-only at `/media` in `api` |
+| `MAX_UPLOAD_BYTES` | `134217728` (128 MiB) | Maximum size of a single admin upload (artwork or radio audio); larger requests get `413` |
 | `MEDIA_ROOTS` | `media=/media` | Server-side media roots (`key=path[,key=path...]`) |
 | `MEDIA_EXTENSIONS` | built-in allow-list | Optional comma-separated media extensions shown and served |
 | `MIGRATE_SOURCE_DSN` | — | Legacy database DSN for the `migrate` tool |
@@ -327,6 +357,7 @@ All configuration is supplied via environment variables in `.env`. The defaults 
 | `DB_DSN` | `xtream:xtream@tcp(127.0.0.1:3306)/xtream?...` | Database DSN for `api` |
 | `MIGRATIONS_DIR` | `migrations` | SQL migration directory |
 | `HLS_DIR` | `./data/hls` | Shared HLS output directory |
+| `UPLOAD_DIR` | `./data/uploads` (Compose: `/var/lib/xtream/uploads`) | Writable directory for admin uploads; shared between `api` and `streamd` in Compose via the `uploads_data` volume |
 | `API_URL` | `http://api:8080` | API base URL used by `streamd` |
 | `FFMPEG_BIN` | `ffmpeg` | FFmpeg binary used by `streamd` |
 | `POLL_INTERVAL` | `2s` | Desired-state polling interval for `streamd` |
@@ -403,6 +434,7 @@ cd web && npm run build
 | Core flows | `TestEndToEndPhase1/2/3/4` | Login + CSRF, CRUD for categories/streams/bouquets/packages/subscribers, start/stop commands, `desired`/`heartbeat` contract for `streamd`, `player_api.php` and `get.php` responses, `m3u8`/`.ts` delivery, connection limits, path traversal rejection, VOD/series/EPG/XMLTV, resellers/tickets, multi-server telemetry, transcoding profiles, MAG (`portal.php`) and Enigma2 (`enigma2.php`), blocking/flood/anti-sharing, `/stream-auth/*` and `/metrics`, legacy password login and rehash to Argon2id |
 | Security hardening | `TestEndToEndPhase4SecurityHardening` | Cookie flags, CSRF, error envelope, role permissions, internal route tokens, `X-Forwarded-For`/`X-Real-IP` trust, metrics exposure, injection and path traversal |
 | Media library | `TestEndToEndMediaSelection` | `/api/v1/media/roots` and `/api/v1/media/browse`, traversal rejection, local VOD/episode streaming with `Range` and `HEAD` |
+| Uploads & radio | `TestEndToEndRadioUploads` | Artwork/audio uploads (type/size/missing-file validation, 413 limit, public `/uploads` serving, delete), radio categories/stations, ordered track CRUD and reorder validation, `desired` radio payload, `get.php` radio entries, `/radio/...m3u8`/segment delivery and `.ts` redirect; `cmd/streamd` tests cover playlist normalization, live pass-through, and async preparation retries |
 | Legacy contracts | `TestGoldenLegacyContracts` | Locks the wire format of all legacy compatibility surfaces in `internal/api/testdata/golden/` |
 | Migration | `TestRunIntegration` | Dry run, apply, rollback behavior, and idempotent re-runs |
 | Load | `cmd/loadtest` | Throughput (RPS), p50/p95/p99 latency, and status-code distribution |
@@ -464,12 +496,13 @@ Completed:
 - [x] Production scripts, operations docs, backup/restore, go-live checklist
 - [x] Golden contract tests, security hardening tests, load-testing CLI
 - [x] Modern Arabic RTL admin UI with dark mode and font selector
+- [x] FP-15 radio stations (ordered audio playlists, `/radio` delivery) and artwork/audio uploads (`/uploads`)
 - [x] Phase 5 backlog documented in [`docs/10-feature-parity.md`](docs/10-feature-parity.md)
 
 Not yet completed (Phase 5 — feature parity, prioritized in [`docs/10-feature-parity.md`](docs/10-feature-parity.md)):
 
 - [ ] P1: bulk edit/delete, full settings page, standalone reseller dashboard, activity/connection logs, channel & bouquet ordering, stream tools/logs, per-server process monitor, profile/password/2FA, ISP/ASN blocking + RTMP IP allowlist
-- [ ] P2: sub-resellers, Folder Watch, TMDB metadata, automatic failover/balancing, scheduled jobs, radio stations module
+- [ ] P2: sub-resellers, Folder Watch, TMDB metadata, automatic failover/balancing, scheduled jobs
 - [ ] P3: self-registration (registered users), panel database backup/restore tools
 
 Not yet completed (verification):

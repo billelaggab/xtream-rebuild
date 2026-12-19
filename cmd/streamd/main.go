@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,6 +30,7 @@ type config struct {
 	APIURL            string
 	InternalToken     string
 	HLSDir            string
+	UploadDir         string
 	FFmpegBin         string
 	PollInterval      time.Duration
 	HeartbeatInterval time.Duration
@@ -76,6 +79,7 @@ func loadConfig() config {
 		APIURL:            strings.TrimRight(env("API_URL", "http://api:8080"), "/"),
 		InternalToken:     env("INTERNAL_TOKEN", "dev-internal-token"),
 		HLSDir:            env("HLS_DIR", "/var/lib/xtream/hls"),
+		UploadDir:         env("UPLOAD_DIR", "/var/lib/xtream/uploads"),
 		FFmpegBin:         env("FFMPEG_BIN", "ffmpeg"),
 		PollInterval:      envDuration("POLL_INTERVAL", 2*time.Second),
 		HeartbeatInterval: envDuration("HEARTBEAT_INTERVAL", 10*time.Second),
@@ -102,6 +106,12 @@ type desiredTranscodeProfile struct {
 	Preset           string `json:"preset"`
 }
 
+type desiredTrack struct {
+	Position  int    `json:"position"`
+	Title     string `json:"title"`
+	SourceURL string `json:"source_url"`
+}
+
 type desiredStream struct {
 	ID                 int64                    `json:"id"`
 	Name               string                   `json:"name"`
@@ -112,6 +122,11 @@ type desiredStream struct {
 	OnDemand           bool                     `json:"on_demand"`
 	TVArchive          bool                     `json:"tv_archive"`
 	TVArchiveDuration  int                      `json:"tv_archive_duration"`
+	Kind               string                   `json:"kind,omitempty"`
+	Tracks             []desiredTrack           `json:"tracks,omitempty"`
+	// UploadDir is local configuration (never sent by the API) used to resolve
+	// uploaded radio audio paths like /uploads/audio/<file>.
+	UploadDir string `json:"-"`
 }
 
 type desiredResponse struct {
@@ -257,6 +272,17 @@ type processInfo struct {
 	restarts  int
 	nextStart time.Time
 	stopping  bool
+	// Radio playlist preparation runs asynchronously so per-track FFmpeg
+	// conversions do not block the agent loop; the result is collected in
+	// pollExits.
+	prepDone   chan radioPrepResult
+	prepCancel context.CancelFunc
+}
+
+type radioPrepResult struct {
+	args []string
+	dirs []string
+	err  error
 }
 
 const maxRestartDelay = 60 * time.Second
@@ -314,9 +340,223 @@ func hlsOutputArgs(dir string, listSize int) []string {
 	}
 }
 
+// radioUploadRel extracts the <kind>/<file> part from an /uploads/ path or a
+// public URL that points at the local uploads directory.
+func radioUploadRel(source string) (string, bool) {
+	trimmed := strings.TrimSpace(source)
+	if trimmed == "" {
+		return "", false
+	}
+	idx := strings.Index(trimmed, "/uploads/")
+	if idx < 0 {
+		if strings.HasPrefix(trimmed, "uploads/") {
+			return trimmed[len("uploads/"):], true
+		}
+		return "", false
+	}
+	if idx > 0 && !strings.HasPrefix(trimmed, "/uploads/") {
+		// Only treat an absolute URL as a local upload when it is http(s).
+		lower := strings.ToLower(trimmed)
+		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+			return "", false
+		}
+	}
+	return trimmed[idx+len("/uploads/"):], true
+}
+
+// resolveRadioSource maps an uploaded audio reference to a local file and
+// leaves remote URLs / other sources untouched.
+func resolveRadioSource(uploadDir, source string) string {
+	s := strings.TrimSpace(source)
+	if s == "" {
+		return ""
+	}
+	if rel, ok := radioUploadRel(s); ok {
+		clean := filepath.Clean(filepath.FromSlash(rel))
+		if clean == "." || clean == "" || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
+			return ""
+		}
+		return filepath.Join(uploadDir, clean)
+	}
+	if isLiveSource(s) {
+		return s
+	}
+	// Bare local path.
+	return s
+}
+
+// radioSources resolves the ordered audio sources for a radio station: the
+// playlist tracks when present, otherwise the station's legacy source URL.
+func radioSources(d desiredStream) []string {
+	sources := make([]string, 0, len(d.Tracks)+1)
+	for _, t := range d.Tracks {
+		if s := resolveRadioSource(d.UploadDir, t.SourceURL); s != "" {
+			sources = append(sources, s)
+		}
+	}
+	if len(sources) == 0 {
+		if s := resolveRadioSource(d.UploadDir, d.SourceURL); s != "" {
+			sources = append(sources, s)
+		}
+	}
+	return sources
+}
+
+// radioNeedsPlaylist reports whether the sources must run through the looped
+// concat playlist rather than as a single live pass-through.
+func radioNeedsPlaylist(sources []string) bool {
+	if len(sources) == 0 {
+		return false
+	}
+	return !(len(sources) == 1 && isLiveSource(sources[0]))
+}
+
+// runRadioTranscode executes the per-track FFmpeg normalization. It is a
+// package variable so unit tests can stub transcoding without a real FFmpeg.
+var runRadioTranscode = func(ctx context.Context, ffmpegBin string, args []string) (string, error) {
+	cmd := exec.CommandContext(ctx, ffmpegBin, args...)
+	stderr := newTailBuffer(4096)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	return strings.TrimSpace(stderr.String()), err
+}
+
+// normalizeRadioSource transcodes one finite audio source into a cached AAC
+// ADTS file so every playlist entry shares one codec and container. The concat
+// demuxer can then loop mixed upload formats reliably; MP3 files with
+// Xing/ID3 headers, for example, stop FFmpeg with an error when looped directly.
+func normalizeRadioSource(ctx context.Context, ffmpegBin, cacheDir, source string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	keyInput := "url\x00" + source
+	if !isLiveSource(source) {
+		info, err := os.Stat(source)
+		if err != nil {
+			return "", fmt.Errorf("radio source %q: %w", source, err)
+		}
+		abs, err := filepath.Abs(source)
+		if err != nil {
+			abs = source
+		}
+		keyInput = fmt.Sprintf("file\x00%s\x00%d\x00%d", abs, info.Size(), info.ModTime().UnixNano())
+	}
+	sum := sha256.Sum256([]byte(keyInput))
+	out := filepath.Join(cacheDir, hex.EncodeToString(sum[:])+".aac")
+	if info, err := os.Stat(out); err == nil && info.Size() > 0 {
+		return out, nil
+	}
+
+	tmp, err := os.CreateTemp(cacheDir, "radio-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("radio cache: %w", err)
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	defer os.Remove(tmpPath)
+
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}
+	lower := strings.ToLower(source)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		args = append(args, "-rw_timeout", "15000000")
+	}
+	args = append(args, "-i", source, "-vn", "-map", "0:a:0",
+		"-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+		"-f", "adts", tmpPath)
+	stderr, err := runRadioTranscode(ctx, ffmpegBin, args)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if stderr != "" {
+			return "", fmt.Errorf("normalize radio source %q: %w: %s", source, err, stderr)
+		}
+		return "", fmt.Errorf("normalize radio source %q: %w", source, err)
+	}
+	if err := os.Rename(tmpPath, out); err != nil {
+		// Another station may have populated the same cache key concurrently.
+		if info, statErr := os.Stat(out); statErr == nil && info.Size() > 0 {
+			return out, nil
+		}
+		return "", fmt.Errorf("cache radio source: %w", err)
+	}
+	return out, nil
+}
+
+// prepareRadioDesired replaces a radio station's playlist with normalized AAC
+// cache files. A single live source is returned unchanged for direct playback.
+func prepareRadioDesired(ctx context.Context, d desiredStream, hlsDir, ffmpegBin string) (desiredStream, error) {
+	sources := radioSources(d)
+	if len(sources) == 0 {
+		return d, fmt.Errorf("radio %d has no audio sources", d.ID)
+	}
+	if !radioNeedsPlaylist(sources) {
+		return d, nil
+	}
+	cacheDir := filepath.Join(hlsDir, "radio", "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return d, fmt.Errorf("radio cache dir: %w", err)
+	}
+	tracks := make([]desiredTrack, 0, len(sources))
+	for i, src := range sources {
+		if err := ctx.Err(); err != nil {
+			return d, err
+		}
+		norm, err := normalizeRadioSource(ctx, ffmpegBin, cacheDir, src)
+		if err != nil {
+			return d, err
+		}
+		tracks = append(tracks, desiredTrack{Position: i + 1, SourceURL: norm})
+	}
+	d.SourceURL = ""
+	d.Tracks = tracks
+	return d, nil
+}
+
+// radioFFmpegArgs loops the station's ordered audio tracks (uploaded files
+// and/or URLs) into an audio-only HLS output under hls/live/<id>.
+func radioFFmpegArgs(d desiredStream, hlsDir string) ([]string, []string, error) {
+	liveDir := filepath.Join(hlsDir, "live", strconv.FormatInt(d.ID, 10))
+	sources := radioSources(d)
+	if len(sources) == 0 {
+		return nil, nil, fmt.Errorf("radio %d has no audio sources", d.ID)
+	}
+	args := []string{"-hide_banner", "-loglevel", "warning", "-nostdin", "-y"}
+	if !radioNeedsPlaylist(sources) {
+		args = append(args, "-i", sources[0])
+	} else {
+		playlist := filepath.Join(hlsDir, "radio", strconv.FormatInt(d.ID, 10), "playlist.txt")
+		if err := os.MkdirAll(filepath.Dir(playlist), 0o755); err != nil {
+			return nil, nil, fmt.Errorf("radio %d playlist dir: %w", d.ID, err)
+		}
+		var b strings.Builder
+		for _, s := range sources {
+			escaped := strings.ReplaceAll(s, "'", `'\''`)
+			b.WriteString("file '")
+			b.WriteString(escaped)
+			b.WriteString("'\n")
+		}
+		if err := os.WriteFile(playlist, []byte(b.String()), 0o644); err != nil {
+			return nil, nil, fmt.Errorf("radio %d playlist: %w", d.ID, err)
+		}
+		args = append(args, "-re", "-stream_loop", "-1", "-f", "concat", "-safe", "0", "-i", playlist)
+	}
+	bitrate := 128
+	if d.TranscodeProfile != nil && d.TranscodeProfile.AudioBitrateKbps > 0 {
+		bitrate = d.TranscodeProfile.AudioBitrateKbps
+	}
+	args = append(args, "-vn", "-c:a", "aac", "-b:a", strconv.Itoa(bitrate)+"k", "-ar", "44100", "-ac", "2")
+	args = append(args, hlsOutputArgs(liveDir, 6)...)
+	return args, []string{liveDir}, nil
+}
+
 // ffmpegArgsForStream builds the FFmpeg argv for a desired stream: a live HLS
 // output plus an optional timeshift/archive HLS output for TV Archive.
 func ffmpegArgsForStream(d desiredStream, hlsDir string) ([]string, []string, error) {
+	if d.Kind == "radio" {
+		return radioFFmpegArgs(d, hlsDir)
+	}
 	if strings.TrimSpace(d.SourceURL) == "" {
 		return nil, nil, fmt.Errorf("stream %d has no source_url", d.ID)
 	}
@@ -356,12 +596,51 @@ func ffmpegArgs(streamID int64, source, hlsDir string) ([]string, string, error)
 }
 
 func (a *agent) startProcess(p *processInfo) {
+	if p.desired.UploadDir == "" {
+		p.desired.UploadDir = a.cfg.UploadDir
+	}
+	if p.desired.Kind == "radio" && radioNeedsPlaylist(radioSources(p.desired)) {
+		a.startRadioPrep(p)
+		return
+	}
 	args, dirs, err := ffmpegArgsForStream(p.desired, a.cfg.HLSDir)
 	if err != nil {
 		p.status = "error"
 		p.lastError = err.Error()
 		return
 	}
+	a.launchFFmpeg(p, args, dirs)
+}
+
+// startRadioPrep normalizes a radio station's playlist in the background before
+// launching its FFmpeg process.
+func (a *agent) startRadioPrep(p *processInfo) {
+	if p.prepCancel != nil {
+		p.prepCancel()
+		p.prepCancel = nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan radioPrepResult, 1)
+	p.prepDone = done
+	p.prepCancel = cancel
+	p.status = "starting"
+	p.lastError = ""
+	desired := p.desired
+	hlsDir := a.cfg.HLSDir
+	ffmpegBin := a.cfg.FFmpegBin
+	log.Printf("stream %d (%s): preparing radio playlist", p.streamID, p.name)
+	go func() {
+		var res radioPrepResult
+		prepared, err := prepareRadioDesired(ctx, desired, hlsDir, ffmpegBin)
+		if err == nil {
+			res.args, res.dirs, err = ffmpegArgsForStream(prepared, hlsDir)
+		}
+		res.err = err
+		done <- res
+	}()
+}
+
+func (a *agent) launchFFmpeg(p *processInfo, args, dirs []string) {
 	for _, dir := range dirs {
 		if err := os.RemoveAll(dir); err != nil {
 			p.status = "error"
@@ -418,6 +697,17 @@ func (p *processInfo) scheduleRetry() {
 
 // stopProcess sends SIGTERM and escalates to SIGKILL after a grace period.
 func stopProcess(p *processInfo, grace time.Duration) {
+	if p.prepCancel != nil {
+		p.prepCancel()
+		p.prepCancel = nil
+	}
+	if p.prepDone != nil {
+		select {
+		case <-p.prepDone:
+		case <-time.After(2 * time.Second):
+		}
+		p.prepDone = nil
+	}
 	if p.cmd == nil || p.cmd.Process == nil || p.exited == nil {
 		p.cmd = nil
 		p.pid = 0
@@ -467,8 +757,14 @@ type agent struct {
 
 func sameDesiredConfig(a, b desiredStream) bool {
 	if a.SourceURL != b.SourceURL || a.OnDemand != b.OnDemand ||
-		a.TVArchive != b.TVArchive || a.TVArchiveDuration != b.TVArchiveDuration {
+		a.TVArchive != b.TVArchive || a.TVArchiveDuration != b.TVArchiveDuration ||
+		a.Kind != b.Kind || len(a.Tracks) != len(b.Tracks) {
 		return false
+	}
+	for i := range a.Tracks {
+		if a.Tracks[i].SourceURL != b.Tracks[i].SourceURL || a.Tracks[i].Title != b.Tracks[i].Title {
+			return false
+		}
 	}
 	return reflect.DeepEqual(a.TranscodeProfile, b.TranscodeProfile)
 }
@@ -516,8 +812,38 @@ func estimateBitrate(dir string, now time.Time) int {
 	return int(bytes * 8 / 4 / 1000)
 }
 
+func truncateMessage(msg string) string {
+	if len(msg) > 1000 {
+		return msg[len(msg)-1000:]
+	}
+	return msg
+}
+
 func (a *agent) pollExits(now time.Time) {
 	for _, p := range a.procs {
+		if p.prepDone != nil {
+			select {
+			case res := <-p.prepDone:
+				p.prepDone = nil
+				if p.prepCancel != nil {
+					p.prepCancel()
+					p.prepCancel = nil
+				}
+				if res.err != nil {
+					p.status = "error"
+					p.cmd = nil
+					p.pid = 0
+					p.restarts++
+					p.lastError = truncateMessage("radio prep: " + res.err.Error())
+					p.scheduleRetry()
+					log.Printf("stream %d (%s): %s (retry at %s)", p.streamID, p.name, p.lastError, p.nextStart.Format(time.RFC3339))
+				} else {
+					a.launchFFmpeg(p, res.args, res.dirs)
+				}
+			default:
+			}
+			continue
+		}
 		if p.exited == nil || p.stopping {
 			continue
 		}
@@ -535,10 +861,7 @@ func (a *agent) pollExits(now time.Time) {
 			if tail := p.stderr.String(); tail != "" {
 				msg += ": " + tail
 			}
-			if len(msg) > 1000 {
-				msg = msg[len(msg)-1000:]
-			}
-			p.lastError = msg
+			p.lastError = truncateMessage(msg)
 			p.scheduleRetry()
 			log.Printf("stream %d (%s): %s (retry at %s)", p.streamID, p.name, p.lastError, p.nextStart.Format(time.RFC3339))
 		default:
@@ -564,6 +887,9 @@ func (a *agent) reconcile(desired []desiredStream) {
 	now := time.Now()
 	wanted := make(map[int64]desiredStream, len(desired))
 	for _, d := range desired {
+		if d.UploadDir == "" {
+			d.UploadDir = a.cfg.UploadDir
+		}
 		wanted[d.ID] = d
 	}
 	a.desired = wanted
@@ -749,6 +1075,7 @@ func main() {
 		filepath.Join(cfg.HLSDir, "live"),
 		filepath.Join(cfg.HLSDir, "timeshift"),
 		filepath.Join(cfg.HLSDir, "demand", "live"),
+		filepath.Join(cfg.HLSDir, "radio"),
 	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			log.Fatalf("could not create HLS dir %q: %v", dir, err)

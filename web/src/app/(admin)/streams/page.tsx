@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import ImageInput from "@/components/ImageInput";
 import type { Category, Server, Stream, TranscodingProfile } from "@/lib/types";
 
 export default function StreamsPage() {
@@ -224,10 +225,7 @@ export default function StreamsPage() {
             placeholder="http://example.com/stream.m3u8"
           />
         </div>
-        <div>
-          <label className="label">شعار (اختياري)</label>
-          <input className="input" dir="ltr" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://..." />
-        </div>
+        <ImageInput label="شعار القناة (اختياري)" value={logoUrl} onChange={setLogoUrl} hint="رابط أو رفع صورة" />
         <div>
           <label className="label">معرّف EPG (اختياري)</label>
           <input className="input" dir="ltr" value={epgId} onChange={(e) => setEpgId(e.target.value)} placeholder="channel.id" />

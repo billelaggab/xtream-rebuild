@@ -25,6 +25,12 @@ type desiredTranscodeProfile struct {
 	Preset           string `json:"preset"`
 }
 
+type desiredTrack struct {
+	Position  int    `json:"position"`
+	Title     string `json:"title"`
+	SourceURL string `json:"source_url"`
+}
+
 type desiredStream struct {
 	ID                 int64                    `json:"id"`
 	Name               string                   `json:"name"`
@@ -35,6 +41,9 @@ type desiredStream struct {
 	OnDemand           bool                     `json:"on_demand"`
 	TVArchive          bool                     `json:"tv_archive"`
 	TVArchiveDuration  int                      `json:"tv_archive_duration"`
+	// Kind is "radio" for radio stations; empty/"live" for regular channels.
+	Kind   string         `json:"kind,omitempty"`
+	Tracks []desiredTrack `json:"tracks,omitempty"`
 }
 
 type desiredResponse struct {
@@ -143,6 +152,52 @@ ORDER BY st.id`, serverID, mainFlag)
 		writeError(w, http.StatusInternalServerError, "server_error", "could not read desired streams")
 		return
 	}
+	rows.Close()
+
+	// Radio stations assigned to this server, with their ordered playlists.
+	radioRows, err := s.db.QueryContext(ctx, `
+SELECT st.id, st.name, st.source_url, st.on_demand
+FROM streams st
+WHERE st.type = 'radio' AND st.enabled = 1
+  AND (st.server_id = ? OR (st.server_id IS NULL AND ? = 1))
+ORDER BY st.id`, serverID, mainFlag)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "could not load desired radio stations")
+		return
+	}
+	radioStations := make([]desiredStream, 0)
+	for radioRows.Next() {
+		var item desiredStream
+		if err := radioRows.Scan(&item.ID, &item.Name, &item.SourceURL, &item.OnDemand); err != nil {
+			radioRows.Close()
+			writeError(w, http.StatusInternalServerError, "server_error", "could not read desired radio stations")
+			return
+		}
+		item.ServerID = serverID
+		item.Kind = "radio"
+		radioStations = append(radioStations, item)
+	}
+	radioRows.Close()
+	for i := range radioStations {
+		trackRows, err := s.db.QueryContext(ctx, `
+SELECT position, title, source_url FROM radio_tracks WHERE stream_id = ? ORDER BY position, id`, radioStations[i].ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "could not load radio tracks")
+			return
+		}
+		for trackRows.Next() {
+			var tr desiredTrack
+			if err := trackRows.Scan(&tr.Position, &tr.Title, &tr.SourceURL); err != nil {
+				trackRows.Close()
+				writeError(w, http.StatusInternalServerError, "server_error", "could not read radio tracks")
+				return
+			}
+			radioStations[i].Tracks = append(radioStations[i].Tracks, tr)
+		}
+		trackRows.Close()
+		streams = append(streams, radioStations[i])
+	}
+
 	writeJSON(w, http.StatusOK, desiredResponse{ServerID: serverID, Streams: streams})
 }
 

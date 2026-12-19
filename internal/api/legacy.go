@@ -117,7 +117,7 @@ func (s *Server) subscriberCanAccessStream(ctx context.Context, sub *subscriberA
 	if err != nil {
 		return false, "", err
 	}
-	if !enabled || stype != "live" {
+	if !enabled || (stype != "live" && stype != "radio") {
 		return false, name, nil
 	}
 	restricted, packageID, err := s.subscriberStreamScope(ctx, sub)
@@ -453,6 +453,44 @@ WHERE st.type = 'live' AND st.enabled = 1`
 		b.WriteString(url)
 		b.WriteString("\n")
 	}
+	rows.Close()
+
+	// Radio stations: audio HLS delivered from /radio/.
+	radioQuery := `
+SELECT st.id, st.name, COALESCE(st.logo_url, ''), COALESCE(c.name, 'Radio')
+FROM streams st
+LEFT JOIN categories c ON c.id = st.category_id
+WHERE st.type = 'radio' AND st.enabled = 1`
+	radioArgs := []any{}
+	if restricted {
+		radioQuery += ` AND st.id IN (
+  SELECT bi.stream_id FROM bouquet_items bi
+  JOIN package_bouquets pb ON pb.bouquet_id = bi.bouquet_id
+  WHERE pb.package_id = ?
+)`
+		radioArgs = append(radioArgs, packageID)
+	}
+	radioQuery += ` ORDER BY c.sort_order, st.id`
+	if radioRows, err := s.db.QueryContext(r.Context(), radioQuery, radioArgs...); err == nil {
+		for radioRows.Next() {
+			var (
+				id                int64
+				name, logo, group string
+			)
+			if err := radioRows.Scan(&id, &name, &logo, &group); err != nil {
+				continue
+			}
+			group = "RADIO | " + group
+			if playlistType == "m3u_plus" {
+				fmt.Fprintf(&b, `#EXTINF:-1 tvg-id="" tvg-name="%s" tvg-logo="%s" group-title="%s",%s`+"\n",
+					attrEscape(name), attrEscape(logo), attrEscape(group), name)
+			} else {
+				fmt.Fprintf(&b, "#EXTINF:-1,%s\n", name)
+			}
+			fmt.Fprintf(&b, "%s/radio/%s/%s/%d.m3u8\n", base, creds.Username, creds.Password, id)
+		}
+		radioRows.Close()
+	}
 
 	// VOD entries.
 	vodQuery := `
@@ -590,7 +628,11 @@ func (s *Server) handleLivePlaylist(w http.ResponseWriter, r *http.Request) {
 
 	// Legacy players often request the .ts URL directly; send them to HLS.
 	if ext == "ts" {
-		target := fmt.Sprintf("/live/%s/%s/%d.m3u8", username, password, streamID)
+		prefix := "/live/"
+		if strings.HasPrefix(r.URL.Path, "/radio/") {
+			prefix = "/radio/"
+		}
+		target := fmt.Sprintf("%s%s/%s/%d.m3u8", prefix, username, password, streamID)
 		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}

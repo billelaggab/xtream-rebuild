@@ -7,7 +7,7 @@ import type { Category } from "@/lib/types";
 export default function CategoriesPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [name, setName] = useState("");
-  const [type, setType] = useState<"live" | "vod" | "series">("live");
+  const [type, setType] = useState<"live" | "vod" | "series" | "radio">("live");
   const [sortOrder, setSortOrder] = useState("0");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -74,10 +74,11 @@ export default function CategoriesPage() {
         </div>
         <div>
           <label className="label">النوع</label>
-          <select className="input" value={type} onChange={(e) => setType(e.target.value as "live" | "vod" | "series")}>
+          <select className="input" value={type} onChange={(e) => setType(e.target.value as "live" | "vod" | "series" | "radio")}>
             <option value="live">Live</option>
             <option value="vod">VOD</option>
             <option value="series">Series</option>
+            <option value="radio">Radio</option>
           </select>
         </div>
         <div>

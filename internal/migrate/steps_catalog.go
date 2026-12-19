@@ -88,8 +88,10 @@ INSERT INTO categories (legacy_id, name, type, parent_id, sort_order) VALUES (?,
 
 func legacyCategoryType(raw string, legacyID int64, r *runner) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "live", "created_live", "radio", "radio_streams":
+	case "live", "created_live":
 		return "live"
+	case "radio", "radio_streams":
+		return "radio"
 	case "movie", "movies", "vod":
 		return "vod"
 	case "series":
@@ -792,7 +794,9 @@ func (r *runner) migrateStreams() error {
 		switch key {
 		case "movie":
 			targetType = "vod"
-		case "live", "created_live", "radio_streams":
+		case "radio", "radio_streams":
+			targetType = "radio"
+		case "live", "created_live":
 			targetType = "live"
 		default:
 			r.warnf("streams %d has unknown legacy type key %q; treated as live", legacyID, key)

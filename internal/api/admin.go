@@ -323,7 +323,7 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 // Categories
 // ---------------------------------------------------------------------------
 
-var validContentTypes = map[string]bool{"live": true, "vod": true, "series": true}
+var validContentTypes = map[string]bool{"live": true, "vod": true, "series": true, "radio": true}
 
 func scanCategory(sc interface{ Scan(...any) error }) (domain.Category, error) {
 	var c domain.Category

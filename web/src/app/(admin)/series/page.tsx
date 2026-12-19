@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import ImageInput from "@/components/ImageInput";
 import MediaBrowser from "@/components/MediaBrowser";
 import type { Category, MediaEntry, Series } from "@/lib/types";
 
@@ -16,14 +17,18 @@ export default function SeriesPage() {
   const [name, setName] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [coverUrl, setCoverUrl] = useState("");
+  const [backdropUrl, setBackdropUrl] = useState("");
   const [plot, setPlot] = useState("");
   const [releaseDate, setReleaseDate] = useState("");
 
   const [seasonNumber, setSeasonNumber] = useState("1");
+  const [seasonCover, setSeasonCover] = useState("");
+  const [seasonCoverBig, setSeasonCoverBig] = useState("");
   const [epSeason, setEpSeason] = useState("1");
   const [epNumber, setEpNumber] = useState("1");
   const [epTitle, setEpTitle] = useState("");
   const [epUrl, setEpUrl] = useState("");
+  const [epLogo, setEpLogo] = useState("");
   const [epContainer, setEpContainer] = useState("mp4");
   const [browserOpen, setBrowserOpen] = useState(false);
 
@@ -75,6 +80,7 @@ export default function SeriesPage() {
           name,
           category_id: categoryId ? Number(categoryId) : null,
           cover_url: coverUrl,
+          backdrop_url: backdropUrl,
           plot,
           release_date: releaseDate,
         },
@@ -82,6 +88,7 @@ export default function SeriesPage() {
       setNotice(`تمت إضافة المسلسل «${created.name}»`);
       setName("");
       setCoverUrl("");
+      setBackdropUrl("");
       setPlot("");
       setReleaseDate("");
       await load();
@@ -112,10 +119,16 @@ export default function SeriesPage() {
     try {
       const updated = await api<Series>(`/series/${selected.id}/seasons`, {
         method: "POST",
-        body: { season_number: Number(seasonNumber) || 1 },
+        body: {
+          season_number: Number(seasonNumber) || 1,
+          cover_url: seasonCover,
+          cover_big_url: seasonCoverBig,
+        },
       });
       setSelected(updated);
       setSeasonNumber(String((Number(seasonNumber) || 1) + 1));
+      setSeasonCover("");
+      setSeasonCoverBig("");
       setNotice("تمت إضافة الموسم");
       await load();
     } catch (err) {
@@ -149,10 +162,12 @@ export default function SeriesPage() {
           title: epTitle,
           source_url: epUrl,
           container_extension: epContainer || "mp4",
+          logo_url: epLogo,
         },
       });
       setEpTitle("");
       setEpUrl("");
+      setEpLogo("");
       setEpContainer("mp4");
       setEpNumber(String((Number(epNumber) || 1) + 1));
       setNotice("تمت إضافة الحلقة");
@@ -201,10 +216,8 @@ export default function SeriesPage() {
             ))}
           </select>
         </div>
-        <div>
-          <label className="label">رابط الغلاف</label>
-          <input className="input" dir="ltr" value={coverUrl} onChange={(e) => setCoverUrl(e.target.value)} />
-        </div>
+        <ImageInput label="غلاف المسلسل (Cover)" value={coverUrl} onChange={setCoverUrl} hint="رابط أو رفع صورة" />
+        <ImageInput label="صورة الخلفية (Backdrop)" value={backdropUrl} onChange={setBackdropUrl} hint="رابط أو رفع صورة" />
         <div>
           <label className="label">تاريخ الإصدار</label>
           <input className="input" dir="ltr" value={releaseDate} onChange={(e) => setReleaseDate(e.target.value)} placeholder="2024-01-01" />
@@ -275,12 +288,18 @@ export default function SeriesPage() {
               </button>
             </div>
 
-            <form onSubmit={addSeason} className="mb-5 flex flex-wrap items-end gap-3">
-              <div>
-                <label className="label">رقم الموسم</label>
-                <input className="input w-28" type="number" min={1} value={seasonNumber} onChange={(e) => setSeasonNumber(e.target.value)} />
+            <form onSubmit={addSeason} className="mb-5 space-y-3 rounded-xl border border-slate-200 p-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <div>
+                  <label className="label">رقم الموسم</label>
+                  <input className="input w-28" type="number" min={1} value={seasonNumber} onChange={(e) => setSeasonNumber(e.target.value)} />
+                </div>
+                <button className="btn-primary btn-sm">إضافة موسم</button>
               </div>
-              <button className="btn-primary btn-sm">إضافة موسم</button>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <ImageInput label="غلاف الموسم (Cover)" value={seasonCover} onChange={setSeasonCover} hint="رابط أو رفع صورة" />
+                <ImageInput label="غلاف الموسم الكبير (Cover Big)" value={seasonCoverBig} onChange={setSeasonCoverBig} hint="رابط أو رفع صورة" />
+              </div>
             </form>
 
             <div className="mb-5 space-y-3">
@@ -362,6 +381,9 @@ export default function SeriesPage() {
                     ملف محلي على الخادم بصيغة {epContainer} — يُبَث مباشرةً عبر /series/ دون تحويل.
                   </p>
                 )}
+              </div>
+              <div className="sm:col-span-2">
+                <ImageInput label="شعار الحلقة (اختياري)" value={epLogo} onChange={setEpLogo} hint="رابط أو رفع صورة" />
               </div>
               <div className="sm:col-span-2">
                 <button className="btn-primary btn-sm">إضافة الحلقة</button>

@@ -25,6 +25,7 @@ var permissionCatalog = []string{
 	"settings.read", "settings.write",
 	"devices.read", "devices.write",
 	"security.read", "security.write",
+	"radio.read", "radio.write",
 }
 
 func validPermission(p string) bool {

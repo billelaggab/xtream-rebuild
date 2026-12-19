@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,6 +200,392 @@ func TestDesiredPathUsesServerID(t *testing.T) {
 	if got := newAPIClient("http://api", "tok", 7).desiredPath(); got != "/internal/streamd/desired?server_id=7" {
 		t.Fatalf("desiredPath with server = %q", got)
 	}
+}
+
+func TestRadioFFmpegArgsPlaylist(t *testing.T) {
+	uploadDir := t.TempDir()
+	hlsDir := t.TempDir()
+	audioDir := filepath.Join(uploadDir, "audio")
+	if err := os.MkdirAll(audioDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "1700000000-0123456789abcdef.mp3"
+	if err := os.WriteFile(filepath.Join(audioDir, name), []byte("fake"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := desiredStream{
+		ID:        9,
+		Name:      "Radio One",
+		Kind:      "radio",
+		UploadDir: uploadDir,
+		Tracks: []desiredTrack{
+			{Position: 1, Title: "First", SourceURL: "/uploads/audio/" + name},
+			{Position: 2, Title: "Second", SourceURL: "https://example.com/second.mp3"},
+		},
+	}
+	args, dirs, err := ffmpegArgsForStream(d, hlsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	playlist := filepath.Join(hlsDir, "radio", "9", "playlist.txt")
+	for _, want := range []string{
+		"-re", "-stream_loop -1", "-f concat", "-safe 0", "-i " + playlist,
+		"-vn", "-c:a aac", "-b:a 128k", "-f hls", "index.m3u8",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("radio args %q missing %q", joined, want)
+		}
+	}
+	body, err := os.ReadFile(playlist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	wantLocal := "file '" + filepath.Join(audioDir, name) + "'"
+	if !strings.Contains(text, wantLocal) {
+		t.Errorf("playlist %q missing %q", text, wantLocal)
+	}
+	if !strings.Contains(text, "file 'https://example.com/second.mp3'") {
+		t.Errorf("playlist %q missing remote track", text)
+	}
+	if len(dirs) != 1 || dirs[0] != filepath.Join(hlsDir, "live", "9") {
+		t.Errorf("radio output dirs = %v", dirs)
+	}
+}
+
+func TestRadioFFmpegArgsSingleLiveSource(t *testing.T) {
+	hlsDir := t.TempDir()
+	d := desiredStream{
+		ID:        11,
+		Kind:      "radio",
+		SourceURL: "https://example.com/radio.mp3",
+		UploadDir: t.TempDir(),
+	}
+	args, dirs, err := ffmpegArgsForStream(d, hlsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-i https://example.com/radio.mp3") {
+		t.Errorf("single live radio source not passed through: %q", joined)
+	}
+	if strings.Contains(joined, "-f concat") || strings.Contains(joined, "-stream_loop") {
+		t.Errorf("single live radio source should not use concat loop: %q", joined)
+	}
+	if len(dirs) != 1 || dirs[0] != filepath.Join(hlsDir, "live", "11") {
+		t.Errorf("radio output dirs = %v", dirs)
+	}
+}
+
+func TestRadioSourceResolution(t *testing.T) {
+	uploadDir := "/var/lib/xtream/uploads"
+	cases := []struct {
+		source string
+		want   string
+	}{
+		{"/uploads/audio/1700000000-0123456789abcdef.mp3", filepath.Join(uploadDir, "audio", "1700000000-0123456789abcdef.mp3")},
+		{"http://192.168.0.110:8090/uploads/audio/1700000000-0123456789abcdef.mp3", filepath.Join(uploadDir, "audio", "1700000000-0123456789abcdef.mp3")},
+		{"https://example.com/a.mp3", "https://example.com/a.mp3"},
+		{"C:\\audio\\a.mp3", "C:\\audio\\a.mp3"},
+	}
+	for _, tc := range cases {
+		if got := resolveRadioSource(uploadDir, tc.source); got != tc.want {
+			t.Errorf("resolveRadioSource(%q) = %q, want %q", tc.source, got, tc.want)
+		}
+	}
+	if got := resolveRadioSource(uploadDir, "/uploads/audio/../../etc/passwd"); got != "" {
+		t.Errorf("path traversal should resolve empty, got %q", got)
+	}
+	// A station with no tracks and no source must fail with a clear error.
+	if _, _, err := radioFFmpegArgs(desiredStream{ID: 3, Kind: "radio", UploadDir: uploadDir}, "/hls"); err == nil {
+		t.Error("expected error for empty radio station")
+	}
+}
+
+func stubRadioTranscode(t *testing.T, sources *[]string, failOn string) {
+	t.Helper()
+	orig := runRadioTranscode
+	t.Cleanup(func() { runRadioTranscode = orig })
+	runRadioTranscode = func(ctx context.Context, ffmpegBin string, args []string) (string, error) {
+		src := ""
+		for i, a := range args {
+			if a == "-i" && i+1 < len(args) {
+				src = args[i+1]
+			}
+		}
+		if src == "" {
+			return "", fmt.Errorf("missing -i in %v", args)
+		}
+		if failOn != "" && src == failOn {
+			return "decode failed", fmt.Errorf("exit status 1")
+		}
+		if err := os.WriteFile(args[len(args)-1], []byte("normalized:"+src), 0o644); err != nil {
+			return "", err
+		}
+		if sources != nil {
+			*sources = append(*sources, src)
+		}
+		return "", nil
+	}
+}
+
+func TestPrepareRadioDesiredNormalizesPlaylist(t *testing.T) {
+	uploadDir := t.TempDir()
+	hlsDir := t.TempDir()
+	audioDir := filepath.Join(uploadDir, "audio")
+	if err := os.MkdirAll(audioDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(audioDir, "1700000000-0123456789abcdef.mp3")
+	second := filepath.Join(audioDir, "1700000001-fedcba9876543210.wav")
+	if err := os.WriteFile(first, []byte("mp3-one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("wav-two"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var transcoded []string
+	stubRadioTranscode(t, &transcoded, "")
+
+	d := desiredStream{
+		ID:        5,
+		Name:      "Mixed Radio",
+		Kind:      "radio",
+		UploadDir: uploadDir,
+		Tracks: []desiredTrack{
+			{Position: 1, Title: "One", SourceURL: "/uploads/audio/1700000000-0123456789abcdef.mp3"},
+			{Position: 2, Title: "Two", SourceURL: "/uploads/audio/1700000001-fedcba9876543210.wav"},
+			{Position: 3, Title: "Remote", SourceURL: "https://example.com/track.mp3"},
+		},
+	}
+	prepared, err := prepareRadioDesired(context.Background(), d, hlsDir, "ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOrder := []string{first, second, "https://example.com/track.mp3"}
+	if len(transcoded) != len(wantOrder) {
+		t.Fatalf("transcoded = %v, want %v", transcoded, wantOrder)
+	}
+	for i := range wantOrder {
+		if transcoded[i] != wantOrder[i] {
+			t.Errorf("transcode order[%d] = %q, want %q", i, transcoded[i], wantOrder[i])
+		}
+	}
+	cacheDir := filepath.Join(hlsDir, "radio", "cache")
+	if len(prepared.Tracks) != 3 {
+		t.Fatalf("prepared tracks = %+v", prepared.Tracks)
+	}
+	for i, tr := range prepared.Tracks {
+		if tr.Position != i+1 {
+			t.Errorf("track[%d] position = %d", i, tr.Position)
+		}
+		if filepath.Dir(tr.SourceURL) != cacheDir || filepath.Ext(tr.SourceURL) != ".aac" {
+			t.Errorf("track[%d] source = %q, want cached .aac in %q", i, tr.SourceURL, cacheDir)
+		}
+		if _, err := os.Stat(tr.SourceURL); err != nil {
+			t.Errorf("cached track[%d] missing: %v", i, err)
+		}
+	}
+
+	args, dirs, err := ffmpegArgsForStream(prepared, hlsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dirs) != 1 || dirs[0] != filepath.Join(hlsDir, "live", "5") {
+		t.Errorf("dirs = %v", dirs)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"-stream_loop -1", "-f concat", "-safe 0"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args %q missing %q", joined, want)
+		}
+	}
+	body, err := os.ReadFile(filepath.Join(hlsDir, "radio", "5", "playlist.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	for _, tr := range prepared.Tracks {
+		if !strings.Contains(text, "file '"+tr.SourceURL+"'") {
+			t.Errorf("playlist %q missing normalized source %q", text, tr.SourceURL)
+		}
+	}
+	if strings.Contains(text, ".mp3") || strings.Contains(text, ".wav") {
+		t.Errorf("playlist should only reference normalized cache files: %q", text)
+	}
+
+	// A second preparation with unchanged uploads reuses the cache.
+	transcoded = nil
+	prepared2, err := prepareRadioDesired(context.Background(), d, hlsDir, "ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(transcoded) != 0 {
+		t.Errorf("expected cached tracks, transcoded %v", transcoded)
+	}
+	for i := range prepared.Tracks {
+		if prepared2.Tracks[i].SourceURL != prepared.Tracks[i].SourceURL {
+			t.Errorf("cache path changed for track %d", i)
+		}
+	}
+}
+
+func TestPrepareRadioDesiredLivePassThrough(t *testing.T) {
+	called := false
+	orig := runRadioTranscode
+	t.Cleanup(func() { runRadioTranscode = orig })
+	runRadioTranscode = func(ctx context.Context, ffmpegBin string, args []string) (string, error) {
+		called = true
+		return "", nil
+	}
+	d := desiredStream{ID: 7, Kind: "radio", SourceURL: "https://example.com/radio.mp3", UploadDir: t.TempDir()}
+	prepared, err := prepareRadioDesired(context.Background(), d, t.TempDir(), "ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Error("single live source must not be transcoded")
+	}
+	if prepared.SourceURL != d.SourceURL || len(prepared.Tracks) != 0 {
+		t.Errorf("single live source changed: %+v", prepared)
+	}
+	if radioNeedsPlaylist(radioSources(d)) {
+		t.Error("single live source should not use a playlist")
+	}
+}
+
+func TestPrepareRadioDesiredErrors(t *testing.T) {
+	hlsDir := t.TempDir()
+	if _, err := prepareRadioDesired(context.Background(), desiredStream{ID: 8, Kind: "radio", UploadDir: t.TempDir()}, hlsDir, "ffmpeg"); err == nil {
+		t.Error("expected error for empty station")
+	}
+	uploadDir := t.TempDir()
+	audioDir := filepath.Join(uploadDir, "audio")
+	if err := os.MkdirAll(audioDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good := filepath.Join(audioDir, "good.mp3")
+	bad := filepath.Join(audioDir, "bad.mp3")
+	if err := os.WriteFile(good, []byte("good"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stubRadioTranscode(t, nil, bad)
+	d := desiredStream{
+		ID: 8, Kind: "radio", UploadDir: uploadDir,
+		Tracks: []desiredTrack{
+			{Position: 1, SourceURL: "/uploads/audio/good.mp3"},
+			{Position: 2, SourceURL: "/uploads/audio/bad.mp3"},
+		},
+	}
+	if _, err := prepareRadioDesired(context.Background(), d, hlsDir, "ffmpeg"); err == nil || !strings.Contains(err.Error(), "decode failed") {
+		t.Fatalf("prepare error = %v", err)
+	}
+	if _, err := prepareRadioDesired(context.Background(), desiredStream{
+		ID: 8, Kind: "radio", UploadDir: uploadDir,
+		Tracks: []desiredTrack{{SourceURL: "/uploads/audio/missing.mp3"}},
+	}, hlsDir, "ffmpeg"); err == nil {
+		t.Error("expected error for missing upload")
+	}
+}
+
+func TestAgentRadioPrepFailureSchedulesRetry(t *testing.T) {
+	uploadDir := t.TempDir()
+	audioDir := filepath.Join(uploadDir, "audio")
+	if err := os.MkdirAll(audioDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(audioDir, "broken.mp3")
+	if err := os.WriteFile(src, []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stubRadioTranscode(t, nil, src)
+
+	a := &agent{
+		cfg:   config{HLSDir: t.TempDir(), UploadDir: uploadDir, FFmpegBin: "ffmpeg"},
+		procs: make(map[int64]*processInfo),
+	}
+	p := &processInfo{
+		streamID: 5, name: "Broken Radio", status: "starting",
+		desired: desiredStream{ID: 5, Kind: "radio", UploadDir: uploadDir, Tracks: []desiredTrack{{SourceURL: "/uploads/audio/broken.mp3"}}},
+	}
+	a.procs[5] = p
+	a.startRadioPrep(p)
+	waitFor(t, 3*time.Second, func() bool {
+		a.pollExits(time.Now())
+		return p.prepDone == nil && p.status == "error"
+	})
+	if !strings.Contains(p.lastError, "radio prep:") || !strings.Contains(p.lastError, "decode failed") {
+		t.Errorf("lastError = %q", p.lastError)
+	}
+	if p.nextStart.IsZero() || p.restarts != 1 {
+		t.Errorf("retry not scheduled: nextStart=%v restarts=%d", p.nextStart, p.restarts)
+	}
+}
+
+func TestAgentRadioPrepLaunchesFFmpeg(t *testing.T) {
+	uploadDir := t.TempDir()
+	audioDir := filepath.Join(uploadDir, "audio")
+	if err := os.MkdirAll(audioDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(audioDir, "a.mp3"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(audioDir, "b.mp3"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var transcoded []string
+	stubRadioTranscode(t, &transcoded, "")
+
+	hlsDir := t.TempDir()
+	a := &agent{
+		cfg:   config{HLSDir: hlsDir, UploadDir: uploadDir, FFmpegBin: "xtream-missing-ffmpeg"},
+		procs: make(map[int64]*processInfo),
+	}
+	p := &processInfo{
+		streamID: 6, name: "Ready Radio", status: "starting",
+		desired: desiredStream{
+			ID: 6, Kind: "radio", UploadDir: uploadDir,
+			Tracks: []desiredTrack{
+				{Position: 1, SourceURL: "/uploads/audio/a.mp3"},
+				{Position: 2, SourceURL: "/uploads/audio/b.mp3"},
+			},
+		},
+	}
+	a.procs[6] = p
+	a.startRadioPrep(p)
+	waitFor(t, 3*time.Second, func() bool {
+		a.pollExits(time.Now())
+		return p.prepDone == nil && p.status == "error"
+	})
+	if !strings.Contains(p.lastError, "could not start ffmpeg") {
+		t.Errorf("lastError = %q, want ffmpeg start failure after preparation", p.lastError)
+	}
+	if len(transcoded) != 2 {
+		t.Errorf("transcoded = %v", transcoded)
+	}
+	if _, err := os.Stat(filepath.Join(hlsDir, "radio", "6", "playlist.txt")); err != nil {
+		t.Errorf("playlist not written: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(hlsDir, "live", "6")); err != nil || !info.IsDir() {
+		t.Errorf("live output dir not prepared: %v", err)
+	}
+}
+
+func waitFor(t *testing.T, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("condition not met before timeout")
 }
 
 func TestTelemetryParsers(t *testing.T) {

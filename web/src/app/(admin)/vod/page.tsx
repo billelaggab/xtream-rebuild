@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import ImageInput from "@/components/ImageInput";
 import MediaBrowser from "@/components/MediaBrowser";
 import type { Category, MediaEntry, VOD } from "@/lib/types";
 
@@ -16,6 +17,7 @@ export default function VODPage() {
   const [categoryId, setCategoryId] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  const [backdropUrl, setBackdropUrl] = useState("");
   const [container, setContainer] = useState("mp4");
   const [releaseDate, setReleaseDate] = useState("");
   const [plot, setPlot] = useState("");
@@ -61,6 +63,7 @@ export default function VODPage() {
           category_id: categoryId ? Number(categoryId) : null,
           source_url: sourceUrl,
           logo_url: logoUrl,
+          backdrop_url: backdropUrl,
           container_extension: container || "mp4",
           release_date: releaseDate,
           plot,
@@ -70,6 +73,7 @@ export default function VODPage() {
       setName("");
       setSourceUrl("");
       setLogoUrl("");
+      setBackdropUrl("");
       setReleaseDate("");
       setPlot("");
       await load();
@@ -144,10 +148,8 @@ export default function VODPage() {
             <p className="mt-1 text-xs text-emerald-600">ملف محلي على الخادم — يُبَث مباشرةً عبر /movie/ دون تحويل.</p>
           )}
         </div>
-        <div>
-          <label className="label">رابط الشعار</label>
-          <input className="input" dir="ltr" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} />
-        </div>
+        <ImageInput label="بوستر الفيلم (Logo)" value={logoUrl} onChange={setLogoUrl} hint="رابط أو رفع صورة" />
+        <ImageInput label="صورة الخلفية (Backdrop)" value={backdropUrl} onChange={setBackdropUrl} hint="رابط أو رفع صورة" />
         <div>
           <label className="label">الصيغة</label>
           <input className="input" dir="ltr" value={container} onChange={(e) => setContainer(e.target.value)} />

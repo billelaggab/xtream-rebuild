@@ -44,6 +44,10 @@
 | Live مختصر | `http://host:port/<user>/<pass>/<stream_id>.<ext>` |
 | VOD | `http://host:port/movie/<user>/<pass>/<vod_id>.<ext>` |
 | Series | `http://host:port/series/<user>/<pass>/<episode_id>.<ext>` |
+| Radio | `http://host:port/radio/<user>/<pass>/<radio_id>.m3u8` |
+
+- محطات الراديو (`streams.type='radio'`) تُبَث HLS صوتياً من `streamd` في نفس مجلد `/live/<id>` وتُسلَّم عبر `/radio/<user>/<pass>/<id>.m3u8` ومقاطعها عبر `/radio/<user>/<pass>/<id>/<segment>`؛ طلب `.ts` يحوَّل 302 إلى `.m3u8` على نفس البادئة. تظهر المحطات المفعّلة في نهاية `get.php` تحت مجموعة `RADIO | <category>`.
+- **الأغلفة والصور:** حقل `logo_url`/`cover_url`/`backdrop_url`/`cover_big_url` يقبل رابطاً خارجياً أو ملفاً مرفوعاً عبر `/api/v1/uploads?kind=artwork` فيُخزَّن ويُخدَم من `/uploads/artwork/...`. الردود القديمة تُرجع `stream_icon`/`cover`/`cover_big` كما هي، لذا يُفضَّل استخدام الرابط العام الكامل الناتج عن الرفع.
 
 الامتدادات المدعومة: `ts`, `m3u8`, `rtmp` (وما تحدده `access_output`/`output_formats`).
 يجب اختبار/extend بـ `HEAD`/`GET` مع Range إن لزم.
@@ -114,7 +118,7 @@
 
 | المسار | المتصل | الوصف |
 |---|---|---|
-| `GET /internal/streamd/desired` | streamd | القنوات المطلوبة للسيرفر (`?server_id=` أو `X-Server-Id`، والافتراضي السيرفر الرئيسي) مع بروفايل الترميز وخصائص on-demand/archive |
+| `GET /internal/streamd/desired` | streamd | القنوات المطلوبة للسيرفر (`?server_id=` أو `X-Server-Id`، والافتراضي السيرفر الرئيسي) مع بروفايل الترميز وخصائص on-demand/archive؛ وتُضاف محطات الراديو المفعّلة بعنصر `kind:"radio"` وقائمة `tracks:[{position,title,source_url}]` المرتّبة |
 | `POST /internal/streamd/heartbeat` | streamd | تسجيل حالة السيرفر (تليمتري) والعمليات/الجلسات |
 | `POST /internal/streamd/events` | streamd | أحداث بدء/توقف/خطأ |
 | `POST /stream-auth/play` | nginx/rtmp | تحقق من صلاحية المستخدم/التوكن والحد الأقصى للاتصالات والحظر؛ يعيد `play_url` |
@@ -140,6 +144,26 @@
 | GET | `/api/v1/health` | `dashboard.read` | لوحة الصحة: السيرفرات، عدّادات القنوات، العمليات، الجلسات، الملخص الأمني |
 
 إعدادات `settings` المرتبطة: `security.anti_share_enabled` (true)، `security.anti_share_max_ips` (2)، `security.flood_limit_per_minute` (0 = معطّل)، `security.block_message`، `rtmp.publish_token` (فارغ = رفض النشر).
+
+### 2.6 الراديو ورفع الملفات (المرحلة 5 — FP-15)
+الصلاحيات الجديدة: `radio.read` و`radio.write` (تُمنح لدور Admin عبر `*`؛ يجب إضافتها لأي دور مخصّص).
+
+| Method | المسار | الصلاحية | الوصف |
+|---|---|---|---|
+| GET | `/api/v1/radio` | `radio.read` | قائمة محطات الراديو (`streams.type='radio'`) مع الحالة وPID وآخر خطأ وعدد المقاطع |
+| POST | `/api/v1/radio` | `radio.write` | إنشاء محطة: `name`, `category_id` (تصنيف من نوع `radio`), `logo_url`, `source_url` (اختياري), `enabled`, `on_demand` |
+| GET | `/api/v1/radio/{id}` | `radio.read` | تفاصيل المحطة مع `tracks` المرتّبة |
+| PUT | `/api/v1/radio/{id}` | `radio.write` | تعديل حقول المحطة (جزئي؛ الحقول المرسلة فقط) |
+| DELETE | `/api/v1/radio/{id}` | `radio.write` | حذف المحطة ومقاطعها (Cascade) |
+| POST | `/api/v1/radio/{id}/tracks` | `radio.write` | إضافة مقطع إلى نهاية قائمة التشغيل: `title`, `source_url` (رابط صوتي أو `/uploads/audio/<file>`) |
+| PUT | `/api/v1/radio/{id}/tracks/order` | `radio.write` | إعادة الترتيب: `{ids:[...]}` يجب أن تسرد كل مقاطع المحطة مرة واحدة؛ يعيد القائمة المرتّبة |
+| DELETE | `/api/v1/radio/tracks/{trackID}` | `radio.write` | حذف مقطع وإعادة ترقيم الباقي |
+| POST | `/api/v1/uploads?kind=artwork\|audio` | `catalog.write` | رفع ملف واحد `multipart/form-data` بالحقل `file`؛ يعيد `{kind,path,url,name,size,mime}`. الصور: `png,jpg,jpeg,webp,gif,avif`؛ الصوت: `mp3,m4a,aac,flac,ogg,wav,opus`؛ الحد الأقصى `MAX_UPLOAD_BYTES` (افتراضي 128MiB) → 413 عند التجاوز |
+| DELETE | `/api/v1/uploads/{kind}/{name}` | `catalog.write` | حذف ملف مرفوع (لا يحذف المراجع في الكتالوج) |
+| GET | `/uploads/{kind}/{name}` | عامة | تقديم الملف المرفوع مباشرة (بدون جلسة) مع `Cache-Control: immutable`؛ nginx edge يمرّر `/uploads/` إلى `api` |
+
+- تُخزَّن الملفات في `UPLOAD_DIR` (حجم Compose مشترك `uploads_data` بين `api` و`streamd`) بأسماء عشوائية `<unix>-<16hex>.<ext>`؛ يرفض الخادم أي مسار غير مطابق أو نوع غير مسموح، ويُسجّل كل رفع/حذف في `audit_logs`.
+- المسارات `source_url` المخزّنة للمقاطع المرفوعة تُكتب بصيغة نسبية `/uploads/audio/<name>` ليجدها `streamd` داخل مجلده `UPLOAD_DIR`.
 
 ## 3. مصادقة العملاء والتوافق
 

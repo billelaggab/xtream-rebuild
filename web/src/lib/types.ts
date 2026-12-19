@@ -28,7 +28,7 @@ export type DashboardStats = {
 export type Category = {
   id: number;
   name: string;
-  type: "live" | "vod" | "series";
+  type: "live" | "vod" | "series" | "radio";
   parent_id: number | null;
   sort_order: number;
 };
@@ -217,6 +217,33 @@ export type Series = {
   episode_count: number;
   season_count: number;
   seasons?: Season[];
+};
+
+export type RadioTrack = {
+  id: number;
+  stream_id: number;
+  position: number;
+  title: string;
+  source_url: string;
+  created_at: string;
+};
+
+export type RadioStation = {
+  id: number;
+  name: string;
+  category_id: number | null;
+  category_name?: string;
+  logo_url: string;
+  source_url: string;
+  enabled: boolean;
+  status: string;
+  pid?: number;
+  last_error?: string;
+  on_demand: boolean;
+  track_count: number;
+  created_at: string;
+  updated_at: string;
+  tracks?: RadioTrack[];
 };
 
 export type EPGSource = {

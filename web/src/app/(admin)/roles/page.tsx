@@ -22,6 +22,12 @@ const allPermissions = [
   "roles.write",
   "settings.read",
   "settings.write",
+  "devices.read",
+  "devices.write",
+  "security.read",
+  "security.write",
+  "radio.read",
+  "radio.write",
   "*",
 ];
 

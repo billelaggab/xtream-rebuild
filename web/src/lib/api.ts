@@ -39,8 +39,9 @@ type RequestOptions = {
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? "GET";
+  const isForm = typeof FormData !== "undefined" && options.body instanceof FormData;
   const headers: Record<string, string> = {};
-  if (options.body !== undefined) {
+  if (options.body !== undefined && !isForm) {
     headers["Content-Type"] = "application/json";
   }
   if (method !== "GET") {
@@ -57,7 +58,12 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       headers,
       credentials: "include",
       cache: "no-store",
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      body:
+        options.body === undefined
+          ? undefined
+          : isForm
+            ? (options.body as FormData)
+            : JSON.stringify(options.body),
     });
   } catch {
     throw new ApiError(0, "network_error", "تعذّر الاتصال بالخادم");
@@ -76,4 +82,20 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     throw new ApiError(res.status, code, message);
   }
   return (payload?.data ?? ({} as T)) as T;
+}
+
+export type UploadResult = {
+  kind: "artwork" | "audio";
+  path: string;
+  url: string;
+  name: string;
+  size: number;
+  mime: string;
+};
+
+// uploadFile posts a single file as multipart/form-data to /api/v1/uploads.
+export async function uploadFile(kind: "artwork" | "audio", file: File): Promise<UploadResult> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return api<UploadResult>(`/uploads?kind=${kind}`, { method: "POST", body: form });
 }
