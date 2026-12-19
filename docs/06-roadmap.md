@@ -45,10 +45,11 @@
 ## المرحلة 4 — الترحيل والتشغيل الإنتاجي (2–3 أسابيع)
 - [x] أداة `migrate` مع dry-run/apply وتقارير JSON، idempotent عبر `legacy_id` (مختبرة على قاعدة fixture شاملة بما فيها ترقية كلمات المرور).
 - [ ] اختبار ترحيل نسخة حقيقية من `xtream_iptvpro` (يتطلب نسخة DB القديمة من الخادم).
-- [ ] نسخ احتياطي/استعادة + cron/Scheduler.
-- [ ] سكربت تثبيت إنتاجي + وثائق نشر + مراقبة.
-- [ ] اختبارات حمل (آلاف الاتصالات) واختبارات أمنية.
-- [ ] اختبارات عقد (Golden) لكل استجابات التوافق.
+- [x] نسخ احتياطي/استعادة + cron/Scheduler: `scripts/backup.sh`، `scripts/restore.sh`، وتوثيق الجدولة في `docs/08-operations.md`.
+- [x] سكربت تثبيت إنتاجي + وثائق نشر + مراقبة: `scripts/install.sh`، `scripts/update.sh`، `docs/08-operations.md` (صحة/مقاييس/تنبيهات).
+- [x] اختبارات حمل (آلاف الاتصالات) واختبارات أمنية: `cmd/loadtest` + `TestEndToEndPhase4SecurityHardening` (كوكي/CSRF/أدوار/مسارات داخلية/ثقة الوكيل/حقن/اجتياز مسارات).
+- [x] اختبارات عقد (Golden) لكل استجابات التوافق: `TestGoldenLegacyContracts` + `internal/api/testdata/golden/` (player_api، panel_api، get.php، xmltv، portal، enigma2، التحويلات).
+- [x] تشديد أمني إضافي: ثقة `X-Forwarded-For`/`X-Real-IP` مقصورة على `TRUSTED_PROXIES` مع تجاهل مدخلات العميل المزيفة، وتغطية اختبارات وحدة وتكامل.
 - **معيار القبول:** الانتقال من نظام قديم إلى الجديد مع الحفاظ على المستخدمين والقنوات والقدرة على الرجوع.
 
 ## أفكار لاحقة (خارج النطاق الحالي)

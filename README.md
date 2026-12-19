@@ -2,7 +2,7 @@
 
 إعادة بناء حديثة (Clean-room) لمنظومة **Xtream UI / Xtream Codes Reborn** مع الحفاظ على توافق كامل مع العملاء القدامى.
 
-> **الحالة:** المراحل 0–3 **منجزة ومختبرة** محلياً وعلى خادم Docker: لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. يشمل ذلك توافق العملاء (`player_api.php`، `get.php`، `xmltv.php`، `portal.php` لـ MAG، `enigma2.php`)، VOD/Series/EPG، لوحة الإدارة الكاملة ومنطقة الريسلر، تعدد سيرفرات LB مع تليمتري، بروفايلات ترميز، on-demand، TV Archive/timeshift، أمان (حظر IP/UA، Flood، مكافحة المشاركة)، و`/metrics` + لوحة صحة. **المرحلة 4 جارية:** أداة الترحيل `cmd/migrate` جاهزة ومختبرة (dry-run/apply/idempotent/ترقية كلمات المرور إلى Argon2id)؛ بقية مخرجات التشغيل الإنتاجي (نسخ احتياطي، نشر، اختبارات عقد/حمل) قيد الإنجاز — انظر [`docs/05-migration.md`](docs/05-migration.md) و[`docs/06-roadmap.md`](docs/06-roadmap.md).
+> **الحالة:** المراحل 0–4 **منجزة ومختبرة محلياً** (التحقق النهائي على نسخة DB قديمة حقيقية مؤجّل حتى توفر الخادم): لوحة إدارة Next.js، API بـ Go، `streamd` مع FFmpeg، MariaDB، وnginx. يشمل ذلك توافق العملاء (`player_api.php`، `get.php`، `xmltv.php`، `portal.php` لـ MAG، `enigma2.php`)، VOD/Series/EPG، لوحة الإدارة الكاملة ومنطقة الريسلر، تعدد سيرفرات LB مع تليمتري، بروفايلات ترميز، on-demand، TV Archive/timeshift، أمان (حظر IP/UA، Flood، مكافحة المشاركة، ثقة `X-Forwarded-For` محدودة بالوسطاء الموثوقين)، `/metrics` + لوحة صحة، أداة الترحيل `cmd/migrate` (dry-run/apply/idempotent/ترقية كلمات المرور إلى Argon2id)، سكربتات النسخ الاحتياطي/الاستعادة/التثبيت/التحديث، اختبارات عقد Golden لكل واجهات التوافق، واختبارات أمان وحمل (`cmd/loadtest`) — انظر [`docs/05-migration.md`](docs/05-migration.md)، [`docs/06-roadmap.md`](docs/06-roadmap.md) و[`docs/08-operations.md`](docs/08-operations.md).
 
 ---
 
@@ -39,6 +39,7 @@
 | [`docs/05-migration.md`](docs/05-migration.md) | الترحيل من `xtream_iptvpro` وملف `config` القديم |
 | [`docs/06-roadmap.md`](docs/06-roadmap.md) | المراحل، معايير القبول، والمخرجات |
 | [`docs/07-legacy-inventory.md`](docs/07-legacy-inventory.md) | نتائج فحص المستودع الأصلي وملفات Releases |
+| [`docs/08-operations.md`](docs/08-operations.md) | التثبيت الإنتاجي، التحديث، النسخ الاحتياطي/الاستعادة، المراقبة، الأمان، واختبار الحمل |
 
 ---
 
@@ -106,7 +107,7 @@ go run ./cmd/streamd
 cd web && npm install && npm run dev
 ```
 
-المتغيرات المهمة: `API_ADDR`, `DB_DSN`, `MIGRATIONS_DIR`, `HLS_DIR`, `PUBLIC_HOST`, `PUBLIC_HTTP_PORT`, `INTERNAL_TOKEN`, `BOOTSTRAP_ADMIN_USER`, `BOOTSTRAP_ADMIN_PASSWORD` للـ API؛ و`API_URL`, `INTERNAL_TOKEN`, `HLS_DIR`, `FFMPEG_BIN`, `POLL_INTERVAL`, `HEARTBEAT_INTERVAL` لـ streamd.
+المتغيرات المهمة: `API_ADDR`, `DB_DSN`, `MIGRATIONS_DIR`, `HLS_DIR`, `PUBLIC_HOST`, `PUBLIC_HTTP_PORT`, `INTERNAL_TOKEN`, `BOOTSTRAP_ADMIN_USER`, `BOOTSTRAP_ADMIN_PASSWORD`, `TRUSTED_PROXIES` للـ API؛ و`API_URL`, `INTERNAL_TOKEN`, `HLS_DIR`, `FFMPEG_BIN`, `POLL_INTERVAL`, `HEARTBEAT_INTERVAL` لـ streamd.
 
 ### الاختبارات
 
@@ -115,14 +116,20 @@ go test ./cmd/... ./internal/...        # وحدات Go
 go vet ./cmd/... ./internal/...         # تحليل ساكن
 # اختبار E2E كامل ضد MariaDB حقيقية (يُعيد تهيئة الجداول في قاعدة الاختبار):
 XTREAM_E2E_DSN="xtream:pass@tcp(127.0.0.1:3306)/xtream_test?parseTime=true&multiStatements=true&charset=utf8mb4" \
-  go test ./internal/api -run TestEndToEndPhase1 -v
+  go test ./internal/api -run 'TestEndToEnd|TestGoldenLegacyContracts' -v
+# إعادة توليد ملفات العقد الذهبية بعد تغيير مقصود في الاستجابات:
+XTREAM_UPDATE_GOLDEN=1 XTREAM_E2E_DSN="..." \
+  go test ./internal/api -run TestGoldenLegacyContracts
 # اختبار ترحيل كامل (يفرّغ قاعدة الهدف؛ يتطلب نسخة قديمة وقاعدة هدف منفصلة):
 XTREAM_MIGRATE_SOURCE_DSN="..." XTREAM_MIGRATE_TARGET_DSN="..." \
   go test ./internal/migrate -run TestRunIntegration -v
+# اختبار حمل ضد نشر يعمل (player_api + get.php):
+go run ./cmd/loadtest -base http://127.0.0.1:8080 \
+  -user demo_viewer -pass demo-pass-123 -mode mixed -concurrency 500 -duration 60s
 cd web && npm run build                 # بناء الواجهة
 ```
 
-ما يغطيه اختبار E2E (`TestEndToEndPhase1/2/3/4`): تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، VOD/Series/EPG/XMLTV، الريسلر والتذاكر، تعدد السيرفرات والتليمتري، بروفايلات الترميز، MAG (`portal.php`) وEnigma2 (`enigma2.php`)، الحظر/Flood/مكافحة المشاركة، `/stream-auth/*` و`/metrics`، ودخول كلمات المرور القديمة (MD5/SHA/bcrypt/plain) مع ترقيتها إلى Argon2id. اختبار التكامل `TestRunIntegration` يغطي dry-run وapply وإعادة التشغيل idempotent للترحيل.
+ما يغطيه اختبار E2E (`TestEndToEndPhase1/2/3/4`): تسجيل الدخول + CSRF، CRUD للتصنيفات/القنوات/الباقات/الحزم/المشتركين، أوامر التشغيل/الإيقاف، عقد `desired` و`heartbeat` لـ streamd، استجابات `player_api.php` و`get.php`، تسليم `m3u8`/`.ts`، فرض حد الاتصالات، رفض اجتياز المسارات، VOD/Series/EPG/XMLTV، الريسلر والتذاكر، تعدد السيرفرات والتليمتري، بروفايلات الترميز، MAG (`portal.php`) وEnigma2 (`enigma2.php`)، الحظر/Flood/مكافحة المشاركة، `/stream-auth/*` و`/metrics`، ودخول كلمات المرور القديمة (MD5/SHA/bcrypt/plain) مع ترقيتها إلى Argon2id. اختبار `TestEndToEndPhase4SecurityHardening` يغطي أعلام الكوكي، CSRF، غلاف الأخطاء، صلاحيات الأدوار، توكن المسارات الداخلية، ثقة `X-Forwarded-For`/`X-Real-IP`، تسريب المقاييس، والحقن/اجتياز المسارات. اختبار `TestGoldenLegacyContracts` يثبّت شكل كل واجهات التوافق في `internal/api/testdata/golden/`. اختبار التكامل `TestRunIntegration` يغطي dry-run وapply وإعادة التشغيل idempotent للترحيل. أداة `cmd/loadtest` تقيس الإنتاجية (RPS) وزمن الاستجابة p50/p95/p99 وتوزيع أكواد الحالة.
 
 ---
 
@@ -132,6 +139,7 @@ cd web && npm run build                 # بناء الواجهة
 xtream-rebuild/
 ├── cmd/
 │   ├── api/              # خادم HTTP: REST إداري + واجهات Xtream القديمة + /internal/streamd
+│   ├── loadtest/         # أداة اختبار حمل لعملاء player_api/get.php (RPS + كمون + أكواد حالة)
 │   ├── migrate/          # أداة ترحيل xtream_iptvpro (dry-run/apply/idempotent)
 │   └── streamd/          # Agent البث: polling للأهداف + heartbeat + إدارة عمليات FFmpeg/HLS
 ├── internal/
@@ -164,7 +172,7 @@ xtream-rebuild/
 ### غير مشمول بعد (المرحلة 4)
 
 - ~~أداة الترحيل من `xtream_iptvpro` مع dry-run~~ ✅ (جاهزة ومختبرة؛ اختبار نسخة حقيقية يتطلب نسخة DB القديمة).
-- النسخ الاحتياطي/الاستعادة + cron، سكربت التثبيت الإنتاجي ووثائق النشر، اختبارات الحمل والأمان، واختبارات العقد (Golden).
+- ~~النسخ الاحتياطي/الاستعادة + cron، سكربت التثبيت الإنتاجي ووثائق النشر، اختبارات الحمل والأمان، واختبارات العقد (Golden)~~ ✅ (منجزة؛ يبقى التحقق النهائي على نسخة DB قديمة حقيقية وعلى الخادم).
 - القلب التلقائي للقنوات بين السيرفرات عند فشل السيرفر.
 
 التفاصيل الكاملة في [`docs/06-roadmap.md`](docs/06-roadmap.md).

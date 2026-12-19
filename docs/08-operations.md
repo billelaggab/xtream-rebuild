@@ -34,7 +34,7 @@ scripts/update.sh --skip-backup
 
 ### HTTPS (اختياري عبر Reverse Proxy خارجي)
 
-ضع Caddy/Nginx/Traefik أمام منفذ الحافة `EDGE_HTTP_PORT` مع شهادة TLS، ومرّر الرؤوس `Host` و`X-Real-IP`/`X-Forwarded-For`. إعداد `trusted proxies` غير مطلوب حالياً لأن فحص IP يستخدم `RemoteAddr`؛ إن أضفت Proxy خارجياً فاستخدم `network_mode`/قواعد جدار مناسبة وحدّد المنفذ 8080 على `127.0.0.1` عبر `EDGE_HTTP_PORT=127.0.0.1:8080:8080` في override.
+ضع Caddy/Nginx/Traefik أمام منفذ الحافة `EDGE_HTTP_PORT` مع شهادة TLS، ومرّر الرؤوس `Host` و`X-Real-IP`/`X-Forwarded-For`. `nginx/edge.conf` يعيد كتابة `X-Real-IP` بعنوان العميل الحقيقي، و`docker-compose.yml` يضبط `TRUSTED_PROXIES` افتراضياً على نطاقات Docker الخاصة وloopback. إن أضفت Proxy خارجياً أمام الحافة فحدّد شبكته/عنوانه في `TRUSTED_PROXIES`، وإن وصل العملاء إلى API مباشرة دون Proxy فاضبط `TRUSTED_PROXIES=none`. لا تُثق برؤوس الوكيل من شبكة غير موثوقة، وحدّد منفذ 8080 على `127.0.0.1` عبر `EDGE_HTTP_PORT=127.0.0.1:8080:8080` في override عند الحاجة.
 
 ## 3. النسخ الاحتياطي والاستعادة
 
@@ -91,7 +91,39 @@ scripts/restore.sh backups/20261218T033000Z --yes    # بدون تفاعل
 - السجلات: `docker compose logs -f api streamd`؛ فعّل تدوير سجلات Docker (`/etc/docker/daemon.json` → `"log-driver":"json-file","log-opts":{"max-size":"20m","max-file":"5"}`).
 - تنبيهات مقترحة: `/readyz` غير 200 لدقائق، `xtream_auth_failures_total`/`xtream_anti_share_hits_total` ترتفع بشدة، سيرفر LB بلا heartbeat (`last_heartbeat_at` قديم)، مساحة قرص `db_data` أو `backups` > 80%.
 
-## 5. الترحيل من النظام القديم
+## 5. اختبار الحمل والأمان
+
+### اختبار الحمل
+
+```bash
+cd /opt/xtream-rebuild
+# عبر الحافة (يشمل nginx): player_api + get.php بمشترك اختبار مخصص
+go run ./cmd/loadtest -base http://127.0.0.1:8080 \
+  -user loadtest_viewer -pass 'strong-test-pass' \
+  -mode mixed -concurrency 500 -duration 60s
+
+# آلاف الاتصالات: ارفع التدريج 500 → 1000 → 2000 وراقب الموارد بينها
+go run ./cmd/loadtest -base http://127.0.0.1:8080 \
+  -user loadtest_viewer -pass 'strong-test-pass' \
+  -mode player -concurrency 2000 -duration 120s -json > reports/load-2000.json
+```
+
+- `-mode`: `player` أو `playlist` أو `mixed` أو `health`. `-requests` يحدد عدداً ثابتاً بدل `-duration`.
+- المخرجات: RPS، نسبة النجاح/الفشل، كمون p50/p95/p99/max، وتوزيع أكواد الحالة. `-json` للإخراج الآلي.
+- يخرج بالرمز 1 إذا تجاوزت نسبة الفشل `-max-error-rate` (افتراضياً 1%).
+- راقب أثناء الاختبار: `docker stats`، `xtream_active_sessions` و`xtream_servers_*` في `/metrics`، اتصالات MariaDB (`SHOW PROCESSLIST`)، وحمل FFmpeg. أخطاء 429 المتوقعة تعني أن `security.flood_limit_per_minute` مفعّل — ارفعه أو أوقفه لمشترك الاختبار فقط.
+- استخدم مشترك اختبار وباقة مخصصة؛ لا تشغّل الحمل على قاعدة إنتاج حقيقية دون نسخة احتياطية وخطة تراجع.
+
+### الاختبارات الأمنية والعقدية
+
+```bash
+# على قاعدة اختبار منفصلة (تُعاد تهيئتها بالكامل)
+XTREAM_E2E_DSN="..." go test ./internal/api -run 'TestEndToEndPhase4SecurityHardening|TestGoldenLegacyContracts' -v
+```
+
+تغطي: أعلام الكوكي، CSRF، غلاف الأخطاء، صلاحيات الأدوار، توكن `/internal/*` و`/stream-auth/*`، ثقة رؤوس الوكيل، عدم تسريب المقاييس، اجتياز المسارات، وحقن SQL في بيانات الاعتماد. ملفات Golden في `internal/api/testdata/golden/` هي العقد الثابت لواجهات العملاء؛ لا تُحدّثها إلا بعد تغيير مقصود ومراجعة الفرق.
+
+## 6. الترحيل من النظام القديم
 
 راجع [`05-migration.md`](05-migration.md). باختصار على الخادم الجديد:
 
@@ -103,15 +135,16 @@ docker compose --profile tools run --rm migrate --source-dsn "..." --apply --sou
 
 يُفضّل أخذ `scripts/backup.sh` قبل `--apply`، واختبار الترحيل على نسخة من قاعدة الهدف أولاً.
 
-## 6. الأمان التشغيلي
+## 7. الأمان التشغيلي
 
 - `.env` بصلاحيات 600 وغير متعقّب في Git (`backups/` أيضاً مستثنى).
 - لا تنشر منافذ MariaDB (3306) أو Redis أو API مباشرة للإنترنت؛ نقطة الدخول الوحيدة هي `edge`.
 - `nginx/edge.conf` يحجب `/internal/` و`/stream-auth/` و`/metrics` من الخارج؛ المسارات الداخلية تتطلب `X-Internal-Token`.
+- `TRUSTED_PROXIES` يحدد من يُسمح له بتحديد عنوان العميل عبر `X-Forwarded-For`/`X-Real-IP`؛ الافتراضي نطاقات Docker وloopback، و`none` يعطّل الرؤوس تماماً. لا تضف نطاقات عامة.
 - بدّل أي أسرار افتراضية في `.env` قبل الإنتاج (`INTERNAL_TOKEN` طويل وعشوائي، كلمات مرور DB قوية).
 - راجع سجلات التدقيق (`audit_logs`) وأحداث الأمان (`security_events`) دورياً من اللوحة أو API.
 
-## 7. استكشاف الأخطاء
+## 8. استكشاف الأخطاء
 
 | العرض | التشخيص |
 |---|---|
