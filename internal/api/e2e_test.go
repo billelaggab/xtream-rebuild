@@ -142,6 +142,24 @@ func TestEndToEndPhase1(t *testing.T) {
 	category := createResource(t, client, srv.URL+"/api/v1/categories", authHeaders, map[string]any{"name": "News", "type": "live", "sort_order": 1})
 	categoryID := idOf(t, category)
 
+	// Invalid placeholder sources, series via /streams, and mismatched
+	// categories are rejected at creation time.
+	resp = sendJSON(t, client, http.MethodPost, srv.URL+"/api/v1/streams", map[string]any{
+		"name": "Placeholder", "type": "live", "source_url": "#",
+	}, nil, authHeaders)
+	assertStatus(t, resp, http.StatusUnprocessableEntity)
+	resp.Body.Close()
+	resp = sendJSON(t, client, http.MethodPost, srv.URL+"/api/v1/streams", map[string]any{
+		"name": "Wrong Category", "type": "vod", "source_url": "http://example.com/movie.mp4", "category_id": categoryID,
+	}, nil, authHeaders)
+	assertStatus(t, resp, http.StatusUnprocessableEntity)
+	resp.Body.Close()
+	resp = sendJSON(t, client, http.MethodPost, srv.URL+"/api/v1/streams", map[string]any{
+		"name": "Series Via Streams", "type": "series", "source_url": "http://example.com/episode.mp4",
+	}, nil, authHeaders)
+	assertStatus(t, resp, http.StatusUnprocessableEntity)
+	resp.Body.Close()
+
 	stream := createResource(t, client, srv.URL+"/api/v1/streams", authHeaders, map[string]any{
 		"name":           "News HD",
 		"type":           "live",

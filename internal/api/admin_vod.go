@@ -1005,12 +1005,27 @@ func (s *Server) handleAddBouquetSeries(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, "validation_error", "series_id is required")
 		return
 	}
+	if _, err := s.getBouquet(r.Context(), bouquetID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "not_found", "bouquet not found")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "could not load bouquet")
+		return
+	}
+	if _, err := s.getSeriesAdmin(r.Context(), req.SeriesID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusUnprocessableEntity, "validation_error", "series not found")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "could not load series")
+		return
+	}
 	if _, err := s.db.ExecContext(r.Context(), `INSERT IGNORE INTO bouquet_series (bouquet_id, series_id) VALUES (?, ?)`, bouquetID, req.SeriesID); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "validation_error", "could not add series to bouquet (check ids)")
+		writeError(w, http.StatusInternalServerError, "server_error", "could not add series to bouquet")
 		return
 	}
 	s.audit(r, "bouquet.add_series", "bouquet", bouquetID, map[string]any{"series_id": req.SeriesID})
-	writeData(w, http.StatusCreated, map[string]any{"bouquet_id": bouquetID, "series_id": req.SeriesID})
+	b, _ := s.getBouquet(r.Context(), bouquetID)
+	writeData(w, http.StatusCreated, b)
 }
 
 func (s *Server) handleRemoveBouquetSeries(w http.ResponseWriter, r *http.Request) {

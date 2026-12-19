@@ -23,7 +23,7 @@ export default function BouquetsPage() {
         api<Series[]>("/series"),
       ]);
       setBouquets(b);
-      setStreams(st.filter((s) => s.type !== "radio"));
+      setStreams(st.filter((s) => s.type === "live" || s.type === "vod" || s.type === "radio"));
       setSeriesList(se);
       setError("");
     } catch (err) {
@@ -143,7 +143,7 @@ export default function BouquetsPage() {
             </select>
           </div>
           <div className="min-w-[160px] flex-1">
-            <label className="label">القناة / الفيلم</label>
+            <label className="label">القناة / الفيلم / الإذاعة</label>
             <select className="input" value={selectedStream} onChange={(e) => setSelectedStream(e.target.value ? Number(e.target.value) : "")}>
               <option value="">اختر عنصراً</option>
               {streams.map((s) => (
@@ -201,9 +201,9 @@ export default function BouquetsPage() {
               </button>
             </div>
 
-            <div className="mb-2 text-xs font-semibold text-slate-500">القنوات والأفلام</div>
+            <div className="mb-2 text-xs font-semibold text-slate-500">القنوات والأفلام والإذاعات</div>
             <div className="mb-4 flex flex-wrap gap-2">
-              {b.items.length === 0 && <span className="text-sm text-slate-400">لا توجد قنوات في هذه الباقة</span>}
+              {b.items.length === 0 && <span className="text-sm text-slate-400">لا توجد عناصر في هذه الباقة</span>}
               {b.items.map((item) => (
                 <span key={item.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 py-1 pr-3 pl-1 text-xs font-medium text-slate-700">
                   {item.name}
